@@ -10,13 +10,15 @@
 //     leaves nothing in the target.
 //   - Open: a file is extracted to %TEMP%\WimSmith_view and opened with
 //     its program (a program file: its folder is shown instead).
-//   - Edit (the [Edit] button, the right mouse button, Del / F2 / F5): new
-//     folder, add files / a folder, rename, delete in the image shown.
-//     wimlib_update_image, then wimlib_overwrite (in place: the new data is
-//     appended, the file stays usable when this is cancelled or fails);
-//     added files get no ACLs (no administrator rights needed). Not for a
-//     split WIM or a read-only file. The listing is read again afterwards.
-//  Only the edit commands write to the WIM file.
+//   - Edit (the [Edit] button, the right mouse button, Del / F2 / F5, a drop
+//     from Explorer): new folder, add files / a folder, rename, delete in the
+//     image shown. Each edit is wimlib_update_image on a WIMStruct kept open
+//     (`edited`): the listing shows it at once, the file is not written.
+//     [Save] writes all of them with one wimlib_overwrite (in place: the new
+//     data is appended, the file stays usable when this is cancelled or
+//     fails); [Discard] drops them. Added files get no ACLs. Not for a split
+//     WIM or a read-only file.
+//  Only [Save] writes to the WIM file.
 // ============================================================
 #pragma once
 #include "app.h"
@@ -34,6 +36,10 @@ namespace wimsmith
         bool Extracting() const { return running && !listing; }
         void Cancel();
         void ShowProgress(HWND target, int pct, const wstring& state);   // from the extracting thread
+        // files / folders dropped from Explorer on the list (the folder shown) or a tree folder
+        void Dropped(HWND on, POINT pt, const std::vector<wstring>& paths);
+        // unsaved edits: false when the user keeps them (asked), true when there are none (now)
+        bool DropEdits();
 
         App& app;
         HWND page;
@@ -56,7 +62,7 @@ namespace wimsmith
 
     private:
         HWND txtWim, btnBrowse, btnRead, cboImage, btnUp, lblPath;
-        HWND tree, splitter, list, btnExtract, btnOpen, btnEdit, bar, btnCancel, lblState;
+        HWND tree, splitter, list, btnExtract, btnOpen, btnEdit, btnSave, btnDiscard, bar, btnCancel, lblState;
         ui::Grid grid;
         std::vector<int> images;              // the items of cboImage: the image numbers
         wstring wimFile;                      // the file of the tree shown
@@ -89,11 +95,24 @@ namespace wimsmith
         void NewFolder(Node* folder);
         void AddFiles(Node* folder);
         void AddFolder(Node* folder);
+        void AddPaths(Node* folder, const std::vector<wstring>& paths);   // files / folders of the PC into folder
         void Rename(const Row& r, Node* parent);
         void Delete(const std::vector<Row>& items);
+        // one edit on `edited` (opened with the first one); cleanup: a temporary folder, removed after save / discard
         void RunUpdate(const std::vector<UpdateCmd>& cmds, const wstring& what, const wstring& cleanup);
-        void RunUpdateElevated(const std::vector<UpdateCmd>& cmds, const wstring& what, const wstring& cleanup);
+        void SaveEdits();                     // [Save]: wimlib_overwrite, or the helper replays `pending`
+        void SaveElevated(const wstring& what);
+        void Saved(const wstring& what, ULONGLONG took);
+        void DiscardEdits();                  // [Discard]
+        void ClearEdits();
         void UpdateDone(int rc, const wstring& err, const wstring& what, ULONGLONG took);
+
+        // the unsaved edits
+        std::shared_ptr<wl::Wim> edited;      // the WIM file shown, changed in memory
+        ULONGLONG editedStamp = 0;            // its write time when opened: another program changed it -> no save
+        std::vector<UpdateCmd> pending;       // the commands of all edits (for the helper)
+        std::vector<wstring> pendingWhat;     // one line per edit (log, count)
+        std::vector<wstring> pendingTemp;     // the empty folders of New folder
         HTREEITEM AddTreeItem(HTREEITEM parent, Node* n);
         void FillTreeItem(HTREEITEM item);
         HTREEITEM FindTreeItem(Node* n);
@@ -103,6 +122,11 @@ namespace wimsmith
         void RunExtract(const std::vector<wstring>& paths, const wstring& target, const wstring& state,
             std::function<void(int, const wstring&)> done);
         void ExtractSelected();
-        void OpenSelected();
+        void OpenSelected(bool editor = false);   // editor: the system's default text editor
+
+        // files opened with Edit: saved in the editor -> put back into their image
+        struct Watch { wstring file, path, wim; int image = 1; ULONGLONG stamp = 0, seen = 0; };
+        std::vector<Watch> watches;
+        void WatchSaves();                    // the 1 s timer while there are watches
     };
 }

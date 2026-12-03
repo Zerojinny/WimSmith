@@ -157,7 +157,7 @@ namespace wimsmith
                 if (!YesNo(L::T(L"z.close_extract"), MB_ICONWARNING)) return false;
                 if (stopExtracting) stopExtracting();
             }
-            return true;
+            return !dropEdits || dropEdits();
         });
         OnDestroy(hwnd, [] { PostQuitMessage(0); });
         UpdateMenuLanguage();
@@ -520,7 +520,7 @@ namespace wimsmith
 
     bool MainWindow::CanRestart()
     {
-        if (!Busy() && !(extracting && extracting())) return true;
+        if (!Busy() && !(extracting && extracting())) return !dropEdits || dropEdits();
         Info(L::T(L"z.lang_busy"), MB_ICONWARNING);
         return false;
     }

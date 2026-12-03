@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <commctrl.h>
 #include <shellapi.h>
+#include <shlwapi.h>
 #include <uxtheme.h>
 #include <map>
 #include <thread>
@@ -114,11 +115,41 @@ namespace wimsmith
         list = List(page, { { L::T(L"br.col_name"), 300 }, { L::T(L"br.col_size"), -100 }, { L::T(L"br.col_modified"), 140 }, { L::T(L"br.col_attr"), 60 } },
             LVS_OWNERDATA);
         if (icons) ListView_SetImageList(list, icons, LVSIL_SMALL);
+        // files / folders dropped from Explorer go into the image (Dropped)
+        for (HWND h : { list, tree })
+        {
+            DragAcceptFiles(h, TRUE);
+            // a WimSmith run as administrator still takes a drop from Explorer
+            for (UINT msg : { (UINT)WM_DROPFILES, (UINT)WM_COPYDATA, 0x0049u /* WM_COPYGLOBALDATA */ })
+                ChangeWindowMessageFilterEx(h, msg, MSGFLT_ALLOW, nullptr);
+            SetWindowSubclass(h, [](HWND w, UINT m, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR self) -> LRESULT
+            {
+                if (m != WM_DROPFILES) return DefSubclassProc(w, m, wp, lp);
+                HDROP drop = (HDROP)wp;
+                std::vector<wstring> paths;
+                UINT n = DragQueryFileW(drop, 0xFFFFFFFF, nullptr, 0);
+                for (UINT i = 0; i < n; i++)
+                {
+                    UINT len = DragQueryFileW(drop, i, nullptr, 0);
+                    wstring p(len, L'\0');
+                    DragQueryFileW(drop, i, &p[0], len + 1);
+                    paths.push_back(p);
+                }
+                POINT pt = {};
+                DragQueryPoint(drop, &pt);
+                DragFinish(drop);
+                ((BrowseTab*)self)->Dropped(w, pt, paths);
+                return 0;
+            }, 5, (DWORD_PTR)this);
+        }
 
         btnExtract = Button(page, L::T(L"br.btn_extract"));
         Primary(btnExtract, false);
         btnOpen = Button(page, L::T(L"br.btn_open"));
         btnEdit = Button(page, L::T(L"br.btn_edit"));
+        btnSave = Button(page, L::T(L"br.btn_save"));
+        Primary(btnSave, false);
+        btnDiscard = Button(page, L::T(L"br.btn_discard"));
         bar = Progress(page);
         btnCancel = Button(page, L::T(L"bk.btn_cancel"));
         lblState = Label(page, L::T(L"br.none"), FontUI, color::Text, SS_LEFT | SS_ENDELLIPSIS);
@@ -140,7 +171,17 @@ namespace wimsmith
 
         OnClick(btnBrowse, [this] { ChooseWim(); });
         OnClick(btnRead, [this] { OpenWim(true); });
-        OnChange(cboImage, [this] { if (!listing) ListImage(); });
+        OnChange(cboImage, [this]
+        {
+            if (listing) return;
+            if (!DropEdits())
+            {
+                // the edits are kept: back to their image
+                for (size_t n = 0; n < images.size(); n++) if (images[n] == wimImage) ComboSelect(cboImage, (int)n);
+                return;
+            }
+            ListImage();
+        });
         OnClick(btnUp, [this] { if (current && current->Parent) ShowFolder(current->Parent, true); });
         OnNotify(tree, [this](NMHDR* n) -> LRESULT
         {
@@ -295,6 +336,8 @@ namespace wimsmith
             GetWindowRect(btnEdit, &rc);
             ShowMenu(POINT{ rc.left, rc.bottom }, nullptr);
         });
+        OnClick(btnSave, [this] { SaveEdits(); });
+        OnClick(btnDiscard, [this] { DiscardEdits(); });
         OnClick(btnCancel, [this] { Cancel(); });
         // Enter in the file field reads it
         SetWindowSubclass(txtWim, [](HWND h, UINT m, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR self) -> LRESULT
@@ -307,6 +350,7 @@ namespace wimsmith
         app.busyHandlers.push_back([this](bool b) { appBusy = b; UpdateButtons(); });
         app.win.extracting = [this] { return Extracting(); };
         app.win.stopExtracting = [this] { Cancel(); };
+        app.win.dropEdits = [this] { return DropEdits(); };
         UpdateButtons();
         // files opened before (best effort: an open file stays)
         try { if (DirExists(ViewRoot())) DeleteTree(ViewRoot()); }
@@ -328,8 +372,10 @@ namespace wimsmith
         Move(btnExtract, x, by + S(2), S(150), S(28)); x += S(150) + S(8);
         Move(btnOpen, x, by + S(2), S(110), S(28)); x += S(110) + S(8);
         Move(btnEdit, x, by + S(2), S(100), S(28)); x += S(100) + S(8);
+        Move(btnSave, x, by + S(2), S(80), S(28)); x += S(80) + S(8);
+        Move(btnDiscard, x, by + S(2), S(90), S(28)); x += S(90) + S(8);
         x += S(8);
-        Move(bar, x, by + S(15), S(140), S(4)); x += S(140) + S(8);
+        Move(bar, x, by + S(15), S(100), S(4)); x += S(100) + S(8);
         Move(btnCancel, x, by + S(2), S(80), S(28)); x += S(80) + S(8);
         Move(lblState, x + S(6), by + S(8), std::max(0, w - x - S(6)), TextHeight(FontUI) + S(2));
     }
@@ -352,6 +398,8 @@ namespace wimsmith
         Enable(btnExtract, !busy && top && any);
         Enable(btnOpen, !busy && top && any);
         Enable(btnEdit, !busy && top);
+        Enable(btnSave, !busy && !pending.empty());
+        Enable(btnDiscard, !busy && !pending.empty());
         Enable(btnCancel, running);
         Enable(tree, !running || !listing);
         Enable(list, !running || !listing);
@@ -363,13 +411,14 @@ namespace wimsmith
     {
         wstring cur = Trim(GetText(txtWim)), file;
         if (!OpenFile({ { L"WIM (*.wim;*.esd;*.swm)", L"*.wim;*.esd;*.swm" }, { L"*.*", L"*.*" } }, DirName(FullPath(cur)), file)) return;
+        if (!DropEdits()) return;
         SetText(txtWim, file);
         OpenWim(true);
     }
 
     void BrowseTab::ShowWim(const wstring& wim, int image)
     {
-        if (running) return;
+        if (running || !DropEdits()) return;
         SetText(txtWim, wim);
         OpenWim(true);
         if (image > 0)
@@ -380,6 +429,12 @@ namespace wimsmith
     void BrowseTab::WimChanged(const wstring& wim)
     {
         if (running || wimFile.empty() || !EqualsI(wimFile, wim)) return;
+        // another tab wrote the file: the edits in memory no longer fit it
+        if (!pending.empty())
+        {
+            app.Log(L::F(L"br.edits_dropped", wim, (long long)pendingWhat.size()));
+            ClearEdits();
+        }
         SetText(txtWim, wim);
         OpenWim(false);
     }
@@ -392,7 +447,7 @@ namespace wimsmith
     // the images (wimlib), then the listing of the first one
     void BrowseTab::OpenWim(bool show)
     {
-        if (running) return;
+        if (running || !DropEdits()) return;
         wstring wim = Trim(GetText(txtWim));
         if (wim.empty() || !FileExists(wim))
         {
@@ -518,17 +573,18 @@ namespace wimsmith
         HWND target = app.win.hwnd;
         ULONGLONG started = GetTickCount64();
         std::shared_ptr<std::atomic<bool>> stop = abort;
-        std::thread([this, wim, image, rootName, target, started, stop]
+        std::shared_ptr<wl::Wim> e = edited;   // unsaved edits: the image in memory
+        std::thread([this, wim, image, rootName, target, started, stop, e]
         {
             std::shared_ptr<Node> root(new Node());
             root->Name = rootName;
             int count = 0, total = 1, found = 1;
             wstring err, why;
             bool admin = false;
-            int rc;
+            int rc = 0;
             {
                 wl::Wim w;
-                rc = wl::OpenRead(wim, 0, nullptr, w, total, found);
+                if (!e) rc = wl::OpenRead(wim, 0, nullptr, w, total, found);
                 if (rc == 0)
                 {
                     // the edit commands: not for a split WIM or a read-only file
@@ -536,7 +592,7 @@ namespace wimsmith
                     else if (GetFileAttributesW(wim.c_str()) & FILE_ATTRIBUTE_READONLY) why = L::T(L"br.why_readonly");
                     else admin = NeedsAdmin(wim);
                     ListContext c = { root.get(), stop.get() };
-                    rc = wl::wimlib_iterate_dir_tree(w.p, image, L"", wl::IterateRecursive | wl::IterateChildren, OnEntry, &c);
+                    rc = wl::wimlib_iterate_dir_tree(e ? e->p : w.p, image, L"", wl::IterateRecursive | wl::IterateChildren, OnEntry, &c);
                     count = c.count;
                     if (stop->load()) rc = wl::ErrAborted;
                 }
@@ -786,24 +842,27 @@ namespace wimsmith
         wstring wim = wimFile;
         int image = wimImage;
         std::shared_ptr<std::atomic<bool>> stop = abort;
-        std::thread([this, paths, target, state, done, win, wim, image, stop]
+        std::shared_ptr<wl::Wim> e = edited;   // unsaved edits: extracted from the image in memory
+        std::thread([this, paths, target, state, done, win, wim, image, stop, e]
         {
-            int rc, total = 1, found = 1;
+            int rc = 0, total = 1, found = 1;
             wstring err, messages = wl::BeginMessages();
             {
                 wl::Wim w;
-                rc = wl::OpenRead(wim, 0, nullptr, w, total, found);
+                if (!e) rc = wl::OpenRead(wim, 0, nullptr, w, total, found);
                 if (rc == 0)
                 {
+                    WIMStruct* p = e ? e->p : w.p;
                     ExtractContext c = { stop.get(), this, win, state };
-                    wl::wimlib_register_progress_function(w.p, OnExtractProgress, &c);
+                    wl::wimlib_register_progress_function(p, OnExtractProgress, &c);
                     std::vector<wstring> wimPaths;
                     for (const wstring& p : paths) wimPaths.push_back(L"\\" + p);
                     std::vector<const wchar_t*> ptrs;
                     for (const wstring& p : wimPaths) ptrs.push_back(p.c_str());
                     // no ACLs: no administrator rights needed; names Windows does not allow are changed
-                    rc = wl::wimlib_extract_paths(w.p, image, target.c_str(), ptrs.data(), ptrs.size(),
+                    rc = wl::wimlib_extract_paths(p, image, target.c_str(), ptrs.data(), ptrs.size(),
                         wl::ExtractNoAcls | wl::ExtractNoPreserveDirs | wl::ExtractReplaceInvalidNames);
+                    wl::wimlib_register_progress_function(p, nullptr, nullptr);   // c ends here; `edited` stays
                     if (stop->load()) rc = wl::ErrAborted;
                 }
             }
@@ -966,7 +1025,7 @@ namespace wimsmith
         return false;
     }
 
-    enum { MenuOpen = 1, MenuExtract, MenuNewFolder, MenuAddFiles, MenuAddFolder, MenuRename, MenuDelete, MenuRefresh };
+    enum { MenuOpen = 1, MenuExtract, MenuNewFolder, MenuAddFiles, MenuAddFolder, MenuRename, MenuDelete, MenuRefresh, MenuEditText };
 
     // folder: a folder of the tree (its menu acts on it); nullptr: the list
     // (rename / delete act on the selected rows, new things go into the folder shown)
@@ -1003,6 +1062,7 @@ namespace wimsmith
         if (!folder)
         {
             add(MenuOpen, L"br.menu_open", !running && sel.size() == 1, L"Enter");
+            add(MenuEditText, L"br.menu_edit_text", !running && sel.size() == 1 && !sel[0].Dir);
             add(MenuExtract, L"br.menu_extract", !running && !sel.empty());
             line();
         }
@@ -1030,6 +1090,7 @@ namespace wimsmith
         switch (cmd)
         {
         case MenuOpen: OpenSelected(); break;
+        case MenuEditText: OpenSelected(true); break;
         case MenuExtract: ExtractSelected(); break;
         case MenuNewFolder: NewFolder(into); break;
         case MenuAddFiles: AddFiles(into); break;
@@ -1061,14 +1122,7 @@ namespace wimsmith
         if (!folder || !CanEdit()) return;
         std::vector<wstring> files;
         if (!OpenFiles({ { L::T(L"fd.all_files"), L"*.*" } }, wstring(), files) || files.empty()) return;
-        std::vector<wstring> exist;
-        for (const wstring& f : files) if (Has(folder, FileName(f))) exist.push_back(FileName(f));
-        if (!exist.empty() && !YesNo(L::F(L"br.confirm_replace", Names(exist, 10)), MB_ICONWARNING)) return;
-        std::vector<UpdateCmd> cmds;
-        for (const wstring& f : files) cmds.push_back({ wl::UpdateAdd, f, L"\\" + InImage(folder, FileName(f)), wl::AddNoAcls });
-        wstring what = L::F(L"br.op_add", files.size() == 1 ? FileName(files[0]) : L::F(L"br.items", (long long)files.size()),
-            L"\\" + folder->Path);
-        RunUpdate(cmds, what, wstring());
+        AddPaths(folder, files);
     }
 
     void BrowseTab::AddFolder(Node* folder)
@@ -1076,14 +1130,60 @@ namespace wimsmith
         if (!folder || !CanEdit()) return;
         wstring dir;
         if (!PickFolder(L::T(L"br.select_add_folder"), wstring(), dir)) return;
-        wstring full = FullPath(dir);
-        while (full.size() > 3 && (full.back() == L'\\' || full.back() == L'/')) full.pop_back();
-        wstring name = FileName(full);
-        // a drive root has no name to give the folder
-        if (!ValidName(name)) { Info(L::F(L"br.bad_name", full), MB_ICONWARNING); return; }
-        if (Has(folder, name) && !YesNo(L::F(L"br.confirm_merge", name), MB_ICONWARNING)) return;
-        RunUpdate({ { wl::UpdateAdd, full, L"\\" + InImage(folder, name), wl::AddNoAcls } },
-            L::F(L"br.op_add", name, L"\\" + folder->Path), wstring());
+        AddPaths(folder, { dir });
+    }
+
+    // files and folders of the PC into a folder of the image ([Add files…],
+    // [Add a folder…], a drop from Explorer); a name already there is
+    // replaced (a file) or merged (a folder) after a question
+    void BrowseTab::AddPaths(Node* folder, const std::vector<wstring>& paths)
+    {
+        if (!folder || paths.empty() || !CanEdit()) return;
+        std::vector<wstring> full, exist;
+        bool folderExists = false;
+        for (const wstring& p : paths)
+        {
+            wstring f = FullPath(p);
+            while (f.size() > 3 && (f.back() == L'\\' || f.back() == L'/')) f.pop_back();
+            wstring name = FileName(f);
+            // a drive root has no name to give the folder
+            if (!ValidName(name)) { Info(L::F(L"br.bad_name", f), MB_ICONWARNING); return; }
+            if (Has(folder, name))
+            {
+                bool dir = DirExists(f);
+                exist.push_back(dir ? name + L"\\" : name);
+                folderExists = folderExists || dir;
+            }
+            full.push_back(f);
+        }
+        if (!exist.empty())
+        {
+            wstring q = exist.size() == 1 && folderExists ? L::F(L"br.confirm_merge", exist[0].substr(0, exist[0].size() - 1))
+                : L::F(L"br.confirm_replace", Names(exist, 10));
+            if (!YesNo(q, MB_ICONWARNING)) return;
+        }
+        std::vector<UpdateCmd> cmds;
+        for (const wstring& f : full) cmds.push_back({ wl::UpdateAdd, f, L"\\" + InImage(folder, FileName(f)), wl::AddNoAcls });
+        wstring what = L::F(L"br.op_add", full.size() == 1 ? FileName(full[0]) : L::F(L"br.items", (long long)full.size()),
+            L"\\" + folder->Path);
+        RunUpdate(cmds, what, wstring());
+    }
+
+    void BrowseTab::Dropped(HWND on, POINT pt, const std::vector<wstring>& paths)
+    {
+        Node* into = current;
+        if (on == tree)
+        {
+            // the tree folder under the drop point, else the folder shown
+            TVHITTESTINFO hit = {};
+            hit.pt = pt;
+            HTREEITEM item = TreeView_HitTest(tree, &hit);
+            TVITEMW it = {};
+            it.mask = TVIF_PARAM;
+            it.hItem = item;
+            if (item && TreeView_GetItem(tree, &it) && it.lParam) into = (Node*)it.lParam;
+        }
+        AddPaths(into, paths);
     }
 
     void BrowseTab::Rename(const Row& r, Node* parent)
@@ -1128,13 +1228,85 @@ namespace wimsmith
         return wl::StatusContinue;
     }
 
-    // the commands on the image shown, then the file is written in place
-    // (wimlib_overwrite appends; the old content stays valid until the end)
+    static ULONGLONG FileWriteTime(const wstring& file);
+
+    // one edit on the image shown, in memory: the WIM file is opened with the
+    // first edit and kept open; [Save] writes all edits, [Discard] drops them
     void BrowseTab::RunUpdate(const std::vector<UpdateCmd>& cmds, const wstring& what, const wstring& cleanup)
     {
         if (running || appBusy || !top || cmds.empty()) { if (!cleanup.empty()) RemoveDirectoryW(cleanup.c_str()); return; }
-        // checked again now (the file may have moved, or its rights changed)
-        if (NeedsAdmin(wimFile)) { RunUpdateElevated(cmds, what, cleanup); return; }
+        running = true;
+        abort = std::make_shared<std::atomic<bool>>(false);
+        reopenPath = current ? current->Path : wstring();
+        ProgressMarquee(bar, true);
+        SetState(L::T(L"br.staging"));
+        UpdateButtons();
+        HWND win = app.win.hwnd;
+        wstring wim = wimFile, state = L::T(L"br.staging");
+        int image = wimImage;
+        std::shared_ptr<wl::Wim> e = edited;
+        std::shared_ptr<std::atomic<bool>> stop = abort;
+        std::thread([this, cmds, what, cleanup, win, wim, image, state, e, stop]() mutable
+        {
+            int rc = 0;
+            ULONGLONG stamp = 0;
+            wstring messages = wl::BeginMessages();
+            if (!e)
+            {
+                stamp = FileWriteTime(wim);
+                e = std::make_shared<wl::Wim>();
+                rc = wl::wimlib_open_wim_with_progress(wim.c_str(), wl::OpenWriteAccess, &e->p, nullptr, nullptr);
+                if (rc != 0) e->p = nullptr;
+            }
+            if (rc == 0)
+            {
+                // a cancel stops wimlib while it scans what is added; a failed update leaves the image as it was
+                ExtractContext c = { stop.get(), this, win, state };
+                wl::wimlib_register_progress_function(e->p, OnUpdateProgress, &c);
+                rc = wl::UpdateImage(e->p, image, cmds);
+                wl::wimlib_register_progress_function(e->p, nullptr, nullptr);
+                if (rc != 0 && stop->load()) rc = wl::ErrAborted;
+            }
+            wstring err;
+            if (rc != 0 && rc != wl::ErrAborted)
+            {
+                wstring more = wl::Messages(messages);
+                err = (more.empty() ? wstring() : more + L"\r\n\r\n") + wl::ErrorText(rc);
+                if (rc == wl::ErrOpen) err += L"\r\n\r\n" + L::T(L"br.hint_open");
+            }
+            Post(win, [this, rc, err, what, cleanup, cmds, e, stamp]
+            {
+                running = false;
+                ProgressMarquee(bar, false);
+                ProgressValue(bar, 0);
+                if (rc != 0)
+                {
+                    if (!cleanup.empty()) RemoveDirectoryW(cleanup.c_str());
+                    UpdateDone(rc, err, what, 0);
+                    return;
+                }
+                if (!edited) { edited = e; editedStamp = stamp; }
+                pending.insert(pending.end(), cmds.begin(), cmds.end());
+                pendingWhat.push_back(what);
+                if (!cleanup.empty()) pendingTemp.push_back(cleanup);
+                doneText = L::F(L"br.staged", what, (long long)pendingWhat.size());
+                ListImage();
+            });
+        }).detach();
+    }
+
+    // [Save]: the edits into the WIM file (appended in place)
+    void BrowseTab::SaveEdits()
+    {
+        if (running || appBusy || !edited || pending.empty()) return;
+        if (FileWriteTime(wimFile) != editedStamp)
+        {
+            Info(L::F(L"br.save_changed", wimFile), MB_ICONWARNING);
+            return;
+        }
+        wstring what = L::F(L"br.op_save", (long long)pendingWhat.size());
+        // checked now (the file may have moved, or its rights changed)
+        if (NeedsAdmin(wimFile)) { SaveElevated(what); return; }
         running = true;
         abort = std::make_shared<std::atomic<bool>>(false);
         reopenPath = current ? current->Path : wstring();
@@ -1144,57 +1316,64 @@ namespace wimsmith
         HWND win = app.win.hwnd;
         wstring wim = wimFile, state = L::T(L"br.updating");
         int image = wimImage;
+        std::vector<UpdateCmd> cmds = pending;
+        std::shared_ptr<wl::Wim> e = edited;
         ULONGLONG started = GetTickCount64();
         std::shared_ptr<std::atomic<bool>> stop = abort;
-        std::thread([this, cmds, what, cleanup, win, wim, image, state, started, stop]
+        std::thread([this, what, win, wim, image, state, cmds, e, started, stop]() mutable
         {
-            int rc;
             wstring messages = wl::BeginMessages();
-            {
-                wl::Wim w;
-                ExtractContext c = { stop.get(), this, win, state };
-                rc = wl::wimlib_open_wim_with_progress(wim.c_str(), wl::OpenWriteAccess, &w.p, OnUpdateProgress, &c);
-                if (rc != 0) w.p = nullptr;
-                else
-                {
-                    rc = wl::UpdateImage(w.p, image, cmds);
-                    if (rc == 0 && !stop->load()) rc = wl::wimlib_overwrite(w.p, 0, 0);
-                    if (stop->load()) rc = wl::ErrAborted;
-                }
-            }
-            if (!cleanup.empty()) RemoveDirectoryW(cleanup.c_str());
+            ExtractContext c = { stop.get(), this, win, state };
+            wl::wimlib_register_progress_function(e->p, OnUpdateProgress, &c);
+            int rc = wl::wimlib_overwrite(e->p, 0, 0);
+            wl::wimlib_register_progress_function(e->p, nullptr, nullptr);
+            if (rc != 0 && stop->load()) rc = wl::ErrAborted;
             wstring err;
             if (rc != 0 && rc != wl::ErrAborted)
             {
-                // wimlib's own lines first (the file and the Windows error), then its code
                 wstring more = wl::Messages(messages);
                 err = (more.empty() ? wstring() : more + L"\r\n\r\n") + wl::ErrorText(rc);
                 if (rc == wl::ErrOpen) err += L"\r\n\r\n" + L::T(L"br.hint_open");
             }
+            ULONGLONG stamp = 0;
+            if (rc != 0)
+            {
+                // the WIMStruct after a failed write: the edits again on the file as it is
+                stamp = FileWriteTime(wim);
+                e = std::make_shared<wl::Wim>();
+                int again = wl::wimlib_open_wim_with_progress(wim.c_str(), wl::OpenWriteAccess, &e->p, nullptr, nullptr);
+                if (again != 0) e->p = nullptr;
+                else again = wl::UpdateImage(e->p, image, cmds);
+                if (again != 0) { e.reset(); err += L"\r\n\r\n" + L::T(L"br.edits_lost"); }
+            }
             ULONGLONG took = GetTickCount64() - started;
-            Post(win, [this, rc, err, what, took]
+            Post(win, [this, rc, err, what, took, e, stamp]
             {
                 running = false;
                 ProgressMarquee(bar, false);
                 ProgressValue(bar, 0);
+                if (rc == 0) { Saved(what, took); return; }
+                if (e) { edited = e; editedStamp = stamp; }
+                else ClearEdits();
                 UpdateDone(rc, err, what, took);
             });
         }).detach();
     }
 
-    // the same commands through the helper with administrator rights (Windows
-    // asks); progress, cancel and a failure message as for a backup
-    void BrowseTab::RunUpdateElevated(const std::vector<UpdateCmd>& cmds, const wstring& what, const wstring& cleanup)
+    // the edits through the helper with administrator rights (Windows asks):
+    // it replays the commands on the file; progress, cancel and a failure
+    // message as for a backup. The edits stay in memory until it is done.
+    void BrowseTab::SaveElevated(const wstring& what)
     {
         Job job;
         job[L"mode"] = L"update";
         job[L"wim"] = wimFile;
         job[L"index"] = Num(wimImage);
-        job[L"count"] = Num((long long)cmds.size());
-        for (size_t i = 0; i < cmds.size(); i++)
+        job[L"count"] = Num((long long)pending.size());
+        for (size_t i = 0; i < pending.size(); i++)
         {
             wstring k = L"c" + Num((long long)i + 1) + L"_";
-            const UpdateCmd& u = cmds[i];
+            const UpdateCmd& u = pending[i];
             job[k + L"op"] = Num(u.op);
             // a file to add: a path the elevated helper can see (network / SUBST drives)
             job[k + L"a"] = u.op == wl::UpdateAdd ? SessionFreePath(u.a) : u.a;
@@ -1207,15 +1386,15 @@ namespace wimsmith
         app.job.wim = wimFile;
         app.job.image = wimImage;
         ULONGLONG started = GetTickCount64();
-        app.onSuccess = [this, what, cleanup, started](const wstring&) -> wstring
+        app.onSuccess = [this, what, started](const wstring&) -> wstring
         {
-            if (!cleanup.empty()) RemoveDirectoryW(cleanup.c_str());
-            UpdateDone(0, wstring(), what, GetTickCount64() - started);
+            Saved(what, GetTickCount64() - started);
             return wstring();                 // no message box, no "after done"
         };
-        app.onFailure = [this, cleanup]
+        app.onFailure = [this]
         {
-            if (!cleanup.empty()) RemoveDirectoryW(cleanup.c_str());
+            // a failed write leaves the file as it was (but with a new time)
+            editedStamp = FileWriteTime(wimFile);
             reopenPath.clear();
             SetState(L::T(L"bk.state_failed"));
             UpdateButtons();
@@ -1226,18 +1405,53 @@ namespace wimsmith
         if (!app.Busy())
         {
             // not started (administrator rights refused)
-            if (!cleanup.empty()) RemoveDirectoryW(cleanup.c_str());
             reopenPath.clear();
             SetState(L::T(L"bk.state_cancelled"));
         }
         UpdateButtons();
     }
 
+    // written: the edits are in the file, the listing is read from it again
+    void BrowseTab::Saved(const wstring& what, ULONGLONG took)
+    {
+        for (const wstring& w : pendingWhat) app.Log(L::F(L"br.log_update", wimFile, wimImage, w));
+        ClearEdits();
+        UpdateDone(0, wstring(), what, took);
+    }
+
+    void BrowseTab::ClearEdits()
+    {
+        edited.reset();
+        pending.clear();
+        pendingWhat.clear();
+        for (const wstring& t : pendingTemp) RemoveDirectoryW(t.c_str());
+        pendingTemp.clear();
+        UpdateButtons();
+    }
+
+    // [Discard]: the image as it is in the file
+    void BrowseTab::DiscardEdits()
+    {
+        if (running || appBusy || pending.empty()) return;
+        if (!YesNo(L::F(L"br.confirm_discard", (long long)pendingWhat.size()), MB_ICONWARNING)) return;
+        ClearEdits();
+        reopenPath = current ? current->Path : wstring();
+        doneText = L::T(L"br.discarded");
+        ListImage();
+    }
+
+    bool BrowseTab::DropEdits()
+    {
+        if (pending.empty()) return true;
+        if (!YesNo(L::F(L"br.drop_edits", (long long)pendingWhat.size(), wimFile), MB_ICONWARNING)) return false;
+        ClearEdits();
+        return true;
+    }
+
     void BrowseTab::UpdateDone(int rc, const wstring& err, const wstring& what, ULONGLONG took)
     {
         if (rc == 0)
         {
-            app.Log(L::F(L"br.log_update", wimFile, wimImage, what));
             // the other tabs that show this file read it again
             app.WimWritten(wimFile, false);
             doneText = L::F(L"br.updated", what, Fixed(std::max(0.1, took / 1000.0), 1, false));
@@ -1263,13 +1477,40 @@ namespace wimsmith
     static const wchar_t* const Texts[] = { L".txt", L".log", L".ini", L".inf", L".xml", L".cfg", L".conf", L".csv", L".json",
         L".md", L".htm", L".html", L".css", L".bat", L".cmd", L".ps1", L".reg", L".vbs", L".js", L".sif", L".unattend", L".manifest" };
 
-    void BrowseTab::OpenSelected()
+    static ULONGLONG FileWriteTime(const wstring& file)
+    {
+        WIN32_FILE_ATTRIBUTE_DATA a;
+        if (!GetFileAttributesExW(file.c_str(), GetFileExInfoStandard, &a)) return 0;
+        return ((ULONGLONG)a.ftLastWriteTime.dwHighDateTime << 32) | a.ftLastWriteTime.dwLowDateTime;
+    }
+
+    // a file opened with Edit was saved: once its time has stayed the same for
+    // a tick (the editor is done writing), it replaces the file in its image.
+    // It waits while a job runs or another image is shown.
+    void BrowseTab::WatchSaves()
+    {
+        for (Watch& w : watches)
+        {
+            ULONGLONG t = FileWriteTime(w.file);
+            if (t == 0 || t == w.stamp) continue;
+            if (t != w.seen) { w.seen = t; continue; }
+            if (running || appBusy || !top || !notWritable.empty()) return;
+            if (!EqualsI(w.wim, wimFile) || w.image != wimImage) continue;
+            w.stamp = t;
+            RunUpdate({ { wl::UpdateAdd, w.file, L"\\" + w.path, wl::AddNoAcls } }, L::F(L"br.op_edit_saved", L"\\" + w.path), wstring());
+            return;   // one update at a time
+        }
+    }
+
+    void BrowseTab::OpenSelected(bool editor)
     {
         if (running) return;
         std::vector<Row> sel = SelectedRows();
         if (sel.size() != 1) return;
         Row r = sel[0];
-        if (r.Dir) { ShowFolder(r.Dir, true); return; }
+        if (r.Dir) { if (!editor) ShowFolder(r.Dir, true); return; }
+        wstring wim = wimFile;
+        int image = wimImage;
         SYSTEMTIME t;
         GetLocalTime(&t);
         wchar_t stamp[32];
@@ -1277,7 +1518,7 @@ namespace wimsmith
         wstring dir = Combine(ViewRoot(), stamp);
         wstring file = Combine(dir, r.Name);
         RunExtract({ r.Path }, dir, L::F(L"br.opening", r.Name),
-            [this, file, r](int code, const wstring& errors)
+            [this, file, r, editor, wim, image](int code, const wstring& errors)
         {
             if (code == wl::ErrAborted) { SetState(L::T(L"bk.state_cancelled")); return; }
             if (code != 0 || !FileExists(file))
@@ -1287,6 +1528,26 @@ namespace wimsmith
                 return;
             }
             SetState(r.Name);
+            if (editor)
+            {
+                // the program .txt files open with (Notepad without one, e.g. in Windows PE)
+                wchar_t exe[MAX_PATH] = {};
+                DWORD len = MAX_PATH;
+                wstring prog = SUCCEEDED(AssocQueryStringW(ASSOCF_NOTRUNCATE, ASSOCSTR_EXECUTABLE, L".txt", L"open", exe, &len)) && FileExists(exe)
+                    ? wstring(exe) : Combine(SystemDir(), L"notepad.exe");
+                if ((INT_PTR)ShellExecuteW(app.win.hwnd, L"open", prog.c_str(), (L"\"" + file + L"\"").c_str(), nullptr, SW_SHOWNORMAL) <= 32)
+                {
+                    Info(L::F(L"br.no_program", file), MB_ICONWARNING);
+                    return;
+                }
+                if (!notWritable.empty()) { SetState(L::F(L"br.edit_no_writeback", notWritable)); return; }
+                // a save in the editor goes back into this image (WatchSaves)
+                ULONGLONG now = FileWriteTime(file);
+                watches.push_back({ file, r.Path, wim, image, now, now });
+                if (watches.size() == 1) ui::SetTimer(page, 7, 1000, [this] { WatchSaves(); });
+                SetState(L::F(L"br.edit_watching", r.Name));
+                return;
+            }
             // a program is not started from here: its folder is shown
             wstring ext = Lower(FileExt(file));
             bool explorer = HasExplorer();

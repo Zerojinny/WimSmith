@@ -299,12 +299,13 @@ Shows the WIM file's image count, compression, size, boot image, GUID and flags 
 
 ## 9. Browse
 
-Shows the files inside an image, read with wimlib (a split WIM too: choose any part). Administrator rights are not needed. Viewing and extracting do not change the WIM file; only the edit commands below do.
+Shows the files inside an image, read with wimlib (a split WIM too: choose any part). Administrator rights are not needed. Viewing and extracting do not change the WIM file; the edits below are written all at once when you press [Save].
 
 - Folder tree on the left, file list on the right; [Up] goes to the parent folder.
 - Typing selects as in Explorer: a letter selects the next file or folder whose name starts with it (typing it again goes on to the next one, around the end), and several letters typed quickly select the first name starting with them (`ce` → `cello.txt`).
 - [Extract selected…]: extracts the selected files / folders to a folder of your choice; asks before overwriting.
 - [Open file]: extracts the file to a temporary folder and opens it with its program. In Windows PE without Explorer, text files open in Notepad, and for other files without a program the extracted location is shown.
+- **Edit** in a file's right-click menu: extracts the file to a temporary folder and opens it in the system's default text editor (the program `.txt` files open with, else Notepad), whatever its extension. When you save it in the editor, the file goes back into the same place in the image by itself (like the other edits, [Save] writes it to the WIM file). While another job runs, or another WIM file / image is shown, it waits and goes in afterwards. A split or read-only WIM file is not changed.
 - Programs (.exe and the like) are not started: their location is shown in Explorer, or as a path without Explorer.
 - [Cancel] stops listing, extracting or editing; a cancelled extraction leaves nothing in the target folder.
 
@@ -321,10 +322,13 @@ The [Edit ▾] button, the **right-click menu** of the list or the folder tree, 
 | Delete | Del | the selected files and folders (folders with their content), after a question |
 | Refresh | F5 | reads the list again |
 
-- Every command writes the WIM file right away. There is no undo: copy important files first.
+- Files and folders dragged from Explorer can be dropped too: on the file list they go into the current folder, on a folder of the tree into that folder. Names already there are asked about as with [Add files…] / [Add a folder…].
+- An edit shows in the list at once but is not written to the WIM file yet; the status line says "not saved: n change(s)". [Save] writes all the changes to the WIM file at once, [Discard] drops them. With unsaved changes, opening another WIM file or image, or closing the window, asks whether to drop them.
+- Files can be opened and extracted with unsaved changes too (as changed). If another program changes the WIM file after the first change, it cannot be saved: press [Discard].
+- A save cannot be undone: copy important files first.
 - The new content is appended to the file, so a cancelled or failed command leaves the WIM file usable as it was. Deleting does not make the file smaller: use [Manage ▾] → *Optimize the file...* on the info tab for that.
 - Added files get no access rights (ACLs): a restore gives them the rights of their place.
-- Usually no administrator rights are needed. For a WIM file where a normal user may not write (the root of `C:\`, `Program Files`, …) Windows asks for them, and the change is done with them; the menu then says "Changes ask for administrator rights", and the progress and [Cancel] are in the footer.
+- Saving usually needs no administrator rights. For a WIM file where a normal user may not write (the root of `C:\`, `Program Files`, …) Windows asks for them, and the change is done with them; the menu then says "Changes ask for administrator rights", and the progress and [Cancel] are in the footer.
 - A WIM file another program holds open (7-Zip, …) cannot be changed (wimlib error 47): close that program and try again.
 - A split WIM (.swm) and a read-only file cannot be changed: the edit commands are grey in the menu, with the reason. Join a split WIM first.
 - Other tabs showing the same WIM file read its images again after an edit.

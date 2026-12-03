@@ -48,6 +48,7 @@ namespace wimsmith
         bool Busy() const { return busy && busy(); }
         std::function<bool()> extracting;     // the browse tab extracts files
         std::function<void()> stopExtracting;
+        std::function<bool()> dropEdits;      // unsaved edits of the browse tab: false = kept (the user said no)
 
     private:
         std::vector<HWND> pages, hosts;       // the pages of the tabs, their scrolling hosts
