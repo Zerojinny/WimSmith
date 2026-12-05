@@ -11,6 +11,7 @@
 #include <shlwapi.h>
 #include <uxtheme.h>
 #include <map>
+#include <unordered_map>
 #include <thread>
 
 namespace wimsmith
@@ -47,6 +48,9 @@ namespace wimsmith
         }
         return s;
     }
+
+    static wstring TimeText(long long unixSeconds);
+    static wstring AttrText(DWORD a);
 
     static wstring SizeText(long long b)
     {
@@ -254,7 +258,7 @@ namespace wimsmith
                 if (d->item.mask & LVIF_TEXT)
                 {
                     wstring t = d->item.iSubItem == 0 ? row.Name : d->item.iSubItem == 1 ? (row.Dir ? wstring() : SizeText(row.Size))
-                        : d->item.iSubItem == 2 ? row.Modified : row.Attr;
+                        : d->item.iSubItem == 2 ? TimeText(row.Time) : AttrText(row.Attr);
                     wcsncpy_s(d->item.pszText, d->item.cchTextMax, t.c_str(), _TRUNCATE);
                 }
                 if (d->item.mask & LVIF_IMAGE) d->item.iImage = IconFor(row.Name, row.Dir != nullptr);
@@ -505,6 +509,9 @@ namespace wimsmith
         BrowseTab::Node* root;
         std::atomic<bool>* abort;
         int count = 0;
+        // the folders read so far by their path: no search among the siblings
+        // (WinSxS has tens of thousands of folders)
+        std::unordered_map<wstring, BrowseTab::Node*> dirs;
     };
 
     // one file or folder of the image (struct wimlib_dir_entry); the parents come first
@@ -521,25 +528,37 @@ namespace wimsmith
         wstring rel = full;
         while (!rel.empty() && rel[0] == L'\\') rel.erase(0, 1);
         if (rel.empty()) return 0;
-        std::vector<wstring> parts = Split(rel, L'\\');
+        size_t cut = rel.rfind(L'\\');
+        wstring parent = cut == wstring::npos ? wstring() : rel.substr(0, cut);
+        wstring name = cut == wstring::npos ? rel : rel.substr(cut + 1);
         BrowseTab::Node* n = c->root;
-        for (size_t i = 0; i + 1 < parts.size(); i++) n = n->Child(parts[i]);
-        const wstring& name = parts.back();
+        if (!parent.empty())
+        {
+            auto it = c->dirs.find(parent);
+            if (it != c->dirs.end()) n = it->second;
+            else for (const wstring& part : Split(parent, L'\\')) n = n->Child(part);   // not seen (wimlib lists parents first)
+        }
         if (attr & FILE_ATTRIBUTE_DIRECTORY)
         {
-            BrowseTab::Node* dir = n->Child(name);
-            dir->Modified = TimeText(seconds);
-            dir->Attr = AttrText(attr);
+            // wimlib lists each folder once: added without looking for its name
+            std::unique_ptr<BrowseTab::Node> dir(new BrowseTab::Node());
+            dir->Name = name;
+            dir->Path = rel;
+            dir->Parent = n;
+            dir->Time = seconds;
+            dir->Attr = attr;
+            c->dirs[rel] = dir.get();
+            n->Dirs.push_back(std::move(dir));
         }
         else
         {
             BrowseTab::Row r;
-            r.Name = name;
-            r.Path = rel;
+            r.Name = std::move(name);
+            r.Path = std::move(rel);
             r.Size = size;
-            r.Modified = TimeText(seconds);
-            r.Attr = AttrText(attr);
-            n->Files.push_back(r);
+            r.Time = seconds;
+            r.Attr = attr;
+            n->Files.push_back(std::move(r));
         }
         c->count++;
         return 0;
@@ -723,7 +742,7 @@ namespace wimsmith
             Row r;
             r.Name = d->Name;
             r.Path = d->Path;
-            r.Modified = d->Modified;
+            r.Time = d->Time;
             r.Attr = d->Attr;
             r.Dir = d.get();
             dirs.push_back(r);
@@ -736,8 +755,8 @@ namespace wimsmith
             switch (col)
             {
             case 1: c = a.Size < b.Size ? -1 : a.Size > b.Size ? 1 : 0; break;
-            case 2: c = a.Modified.compare(b.Modified); break;
-            case 3: c = a.Attr.compare(b.Attr); break;
+            case 2: c = a.Time < b.Time ? -1 : a.Time > b.Time ? 1 : 0; break;
+            case 3: c = AttrText(a.Attr).compare(AttrText(b.Attr)); break;
             }
             if (c == 0) c = CompareStringOrdinal(a.Name.c_str(), -1, b.Name.c_str(), -1, TRUE) - CSTR_EQUAL;
             return down ? c > 0 : c < 0;
@@ -852,17 +871,17 @@ namespace wimsmith
                 if (!e) rc = wl::OpenRead(wim, 0, nullptr, w, total, found);
                 if (rc == 0)
                 {
-                    WIMStruct* p = e ? e->p : w.p;
+                    WIMStruct* src = e ? e->p : w.p;
                     ExtractContext c = { stop.get(), this, win, state };
-                    wl::wimlib_register_progress_function(p, OnExtractProgress, &c);
+                    wl::wimlib_register_progress_function(src, OnExtractProgress, &c);
                     std::vector<wstring> wimPaths;
                     for (const wstring& p : paths) wimPaths.push_back(L"\\" + p);
                     std::vector<const wchar_t*> ptrs;
                     for (const wstring& p : wimPaths) ptrs.push_back(p.c_str());
                     // no ACLs: no administrator rights needed; names Windows does not allow are changed
-                    rc = wl::wimlib_extract_paths(p, image, target.c_str(), ptrs.data(), ptrs.size(),
+                    rc = wl::wimlib_extract_paths(src, image, target.c_str(), ptrs.data(), ptrs.size(),
                         wl::ExtractNoAcls | wl::ExtractNoPreserveDirs | wl::ExtractReplaceInvalidNames);
-                    wl::wimlib_register_progress_function(p, nullptr, nullptr);   // c ends here; `edited` stays
+                    wl::wimlib_register_progress_function(src, nullptr, nullptr);   // c ends here; `edited` stays
                     if (stop->load()) rc = wl::ErrAborted;
                 }
             }

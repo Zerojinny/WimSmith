@@ -47,13 +47,16 @@ namespace wimsmith
         struct Node;
         struct Row
         {
-            wstring Name, Path, Modified, Attr;   // Path: inside the image ("Windows\notepad.exe")
-            long long Size = -1;
+            wstring Name, Path;               // Path: inside the image ("Windows\notepad.exe")
+            long long Size = -1, Time = 0;    // Time: last write, seconds since 1970 (UTC); text only when drawn
+            DWORD Attr = 0;
             Node* Dir = nullptr;              // a folder
         };
         struct Node
         {
-            wstring Name, Path, Modified, Attr;   // Path: inside the image ("" = root, "Windows\System32")
+            wstring Name, Path;               // Path: inside the image ("" = root, "Windows\System32")
+            long long Time = 0;
+            DWORD Attr = 0;
             Node* Parent = nullptr;
             std::vector<std::unique_ptr<Node>> Dirs;
             std::vector<Row> Files;
