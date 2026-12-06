@@ -3,8 +3,8 @@
 //  The third-party program in <exe folder>\lib: libwim-15.dll, wimlib (x64).
 //  Migrate moves a libwim-15.dll of the old places (pe_tools\, the exe
 //  folder) into lib\. When it is missing, EnsureWimlib downloads the
-//  newest wimlib-<ver>-windows-x86_64-bin.zip linked on https://wimlib.net/
-//  (with a small progress window) and takes libwim-15.dll and the COPYING
+//  tested wimlib-<ver>-windows-x86_64-bin.zip from https://wimlib.net/,
+//  refused unless its SHA-256 is the one in libs.cpp (with a small progress window) and takes libwim-15.dll and the COPYING
 //  files out of it with unzip.cpp (no other program). lib\versions.ini
 //  records the version. FetchMissingLicenses gets only the license texts,
 //  in the background, for a DLL that is there without them.

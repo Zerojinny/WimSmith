@@ -6,12 +6,15 @@ rem  the Visual C++ of Visual Studio (Community or Build Tools, the
 rem  "Desktop development with C++" workload), found with vswhere.
 rem  The C runtime is linked statically (/MT): the exe needs no
 rem  runtime and runs on Windows 8.1 / 10 / 11 and in WinPE.
+rem  The exe is linked in obj\ and replaces WimSmith.exe only when the
+rem  build worked: a failed build keeps the last working exe.
 rem  Usage: build.bat [nopause]
 rem ============================================================
 setlocal
 cd /d "%~dp0"
 set "OUT_EXE=%~dp0WimSmith.exe"
 set "OBJ=%~dp0obj"
+set "NEW_EXE=%OBJ%\WimSmith.new.exe"
 
 set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
 if not exist "%VSWHERE%" (
@@ -31,13 +34,14 @@ if errorlevel 1 (
 )
 
 if not exist "%OBJ%" mkdir "%OBJ%"
+rem a running exe cannot be opened for writing: stop before compiling (nothing is changed)
 if exist "%OUT_EXE%" (
-    del "%OUT_EXE%" 2>nul
-    if exist "%OUT_EXE%" (
+    2>nul (>>"%OUT_EXE%" (call )) || (
         echo [ERROR] %OUT_EXE% is in use. Close it first.
         goto :fail
     )
 )
+if exist "%NEW_EXE%" del "%NEW_EXE%"
 
 echo [INFO] Visual Studio: %VS%
 echo [INFO] Output       : %OUT_EXE%
@@ -51,11 +55,16 @@ if not exist "%OBJ%\lang.rc" (
 rc /nologo /fo "%OBJ%\app.res" app.rc
 if errorlevel 1 goto :fail
 cl /nologo /std:c++17 /utf-8 /W4 /O2 /MT /EHsc /DUNICODE /D_UNICODE /DWINVER=0x0603 /D_WIN32_WINNT=0x0603 ^
-    /Fo"%OBJ%\\" src\*.cpp "%OBJ%\app.res" /Fe"%OUT_EXE%" ^
+    /Fo"%OBJ%\\" src\*.cpp "%OBJ%\app.res" /Fe"%NEW_EXE%" ^
     /link /SUBSYSTEM:WINDOWS /MANIFEST:EMBED /MANIFESTINPUT:"%~dp0app.manifest" ^
-    kernel32.lib user32.lib gdi32.lib shell32.lib comctl32.lib uxtheme.lib dwmapi.lib ole32.lib oleaut32.lib winhttp.lib advapi32.lib mpr.lib shlwapi.lib setupapi.lib cfgmgr32.lib ws2_32.lib
+    kernel32.lib user32.lib gdi32.lib shell32.lib comctl32.lib uxtheme.lib dwmapi.lib ole32.lib oleaut32.lib winhttp.lib advapi32.lib mpr.lib shlwapi.lib setupapi.lib cfgmgr32.lib ws2_32.lib bcrypt.lib
 if errorlevel 1 goto :fail
-if not exist "%OUT_EXE%" goto :fail
+if not exist "%NEW_EXE%" goto :fail
+move /y "%NEW_EXE%" "%OUT_EXE%" >nul
+if errorlevel 1 (
+    echo [ERROR] %OUT_EXE% could not be replaced ^(in use?^). The new exe is %NEW_EXE%.
+    goto :fail
+)
 echo.
 echo [DONE] Built %OUT_EXE%
 if /i not "%~1"=="nopause" pause

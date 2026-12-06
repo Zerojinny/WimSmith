@@ -37,7 +37,7 @@ Every document is in Korean as `<name>.md` (the main version, shown first on Git
 ## Requirements
 
 - Windows 8.1 / 10 / 11 x64. `WimSmith.exe` is a single native exe (C++, static C runtime) and needs no runtime such as the .NET Framework; it runs in an x64 WinPE as well (no Explorer needed: the file dialogs are its own).
-- `lib\` next to `WimSmith.exe` holds the third-party DLL `libwim-15.dll` ([wimlib](https://wimlib.net), x64). When it is missing it is **downloaded automatically in its newest version** when it is first needed (the zip of wimlib.net, unpacked by `src\unzip.cpp`: no 7-Zip or tar.exe needed; nothing is installed). `lib\versions.ini` records the version; a `libwim-15.dll` in the old `pe_tools\` folder is moved into `lib\` at start. Without an internet connection, put the file there by hand. It is not part of this repository; its license texts are kept next to it in `lib\` (see [Third-party programs](#third-party-programs)).
+- `lib\` next to `WimSmith.exe` holds the third-party DLL `libwim-15.dll` ([wimlib](https://wimlib.net), x64). When it is missing it is **downloaded automatically in the tested version** when it is first needed (the zip of wimlib.net, unpacked by `src\unzip.cpp`: no 7-Zip or tar.exe needed; nothing is installed). The version and the SHA-256 of its zip are fixed in `src\libs.cpp` (`WimlibTested` / `WimlibZipSha256`; wimlib.net publishes no hashes); a zip with another hash is not unpacked but refused with `lib.bad_hash` (the DLL also goes into the elevated helper). To update wimlib, change both and `txt_WimlibVersion` of `phoenixpe\WimSmith.script`. `lib\versions.ini` records the version; a `libwim-15.dll` in the old `pe_tools\` folder is moved into `lib\` at start. Without an internet connection, put the file there by hand. It is not part of this repository; its license texts are kept next to it in `lib\` (see [Third-party programs](#third-party-programs)).
 - Administrator rights for backup, restore and the disk tab (Windows asks each time); export, split / join, info, verify and browse do not need them.
 
 ## Build
@@ -46,7 +46,7 @@ Every document is in Korean as `<name>.md` (the main version, shown first on Git
 build.bat
 ```
 
-Compiles `src\*.cpp` into `WimSmith.exe` (x64) in this folder with the Visual C++ of Visual Studio 2017 or later (Community or Build Tools, workload "Desktop development with C++"; found with vswhere). The object files go to `obj\`. The language files `lang\*.ini` are embedded; an edited `lang\` folder next to the exe is used first.
+Compiles `src\*.cpp` into `WimSmith.exe` (x64) in this folder with the Visual C++ of Visual Studio 2017 or later (Community or Build Tools, workload "Desktop development with C++"; found with vswhere). The object files go to `obj\`. The exe is linked as `obj\WimSmith.new.exe` and replaces `WimSmith.exe` only when the build worked, so a failed build keeps the last exe. The language files `lang\*.ini` are embedded; an edited `lang\` folder next to the exe is used first.
 
 wimlib stays a separate DLL loaded at run time (`lib\libwim-15.dll`).
 
@@ -97,7 +97,7 @@ The elevated helper works in `%TEMP%\WimSmith_job\<time>` (job.ini, status.txt, 
 - No PowerShell at run time (it is missing in many WinPE images): disks, volumes and formatting go through `src\storage.*`.
 - Elevated jobs cannot see the session's network or SUBST drives: paths given to the helper go through `SessionFreePath`.
 - Small screens (WinPE without a video driver, 640 x 480): every tab page sits in a scrolling host (`ui::ScrollHost`, minimum 828 x 490, lower for browse / info with `SetScrollMin`); the main window starts maximized when 900 x 600 does not fit, windows and dialogs are kept on the screen (`FitToWorkArea`), the tab strip and the footer get narrower. A new tab or dialog must keep working at that size: lay dialogs out from their client size, not from fixed coordinates.
-- When `WimSmith.exe` is running, `build.bat` cannot replace it: close it first, or build to another folder.
+- When `WimSmith.exe` is running, `build.bat` stops before compiling (it tries to open it for writing; nothing is deleted): close it first, or build to another folder.
 - Testing: use a copy of the exe in a scratch folder with its own `WimSmith.ini`; never edit the user's ini, never close the user's running instance, and do not start elevated jobs from a test (the UAC prompt appears on the user's desktop). The helper can be run directly (`WimSmith.exe --wim-helper <folder with job.ini>`) for jobs without elevation, such as a folder backup or verify.
 - Learnings from past sessions are in `.trail/learnings/`.
 

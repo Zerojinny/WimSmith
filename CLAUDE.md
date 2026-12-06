@@ -37,7 +37,7 @@
 ## 필요한 것
 
 - Windows 8.1 / 10 / 11 x64. `WimSmith.exe`는 네이티브 exe 하나(C++, 정적 C 런타임)이며 .NET Framework 같은 런타임이 필요 없습니다. x64 WinPE에서도 실행됩니다(탐색기 없이: 파일 대화상자를 직접 그림).
-- `WimSmith.exe` 옆의 `lib\`에 제3자 DLL `libwim-15.dll`([wimlib](https://wimlib.net), x64)이 있습니다. 없으면 처음 필요할 때 **최신 버전을 자동으로 받습니다**(wimlib.net의 zip을 `src\unzip.cpp`로 풂: 7-Zip이나 tar.exe 필요 없음. 아무것도 설치하지 않음). `lib\versions.ini`에 버전을 기록합니다. 예전 `pe_tools\` 폴더의 `libwim-15.dll`은 시작할 때 `lib\`로 옮깁니다. 인터넷이 없으면 직접 넣으세요. 이 저장소에는 들어 있지 않으며, 라이선스 문서는 `lib\`에 함께 둡니다([제3자 프로그램](#제3자-프로그램) 참고).
+- `WimSmith.exe` 옆의 `lib\`에 제3자 DLL `libwim-15.dll`([wimlib](https://wimlib.net), x64)이 있습니다. 없으면 처음 필요할 때 **시험한 버전을 자동으로 받습니다**(wimlib.net의 zip을 `src\unzip.cpp`로 풂: 7-Zip이나 tar.exe 필요 없음. 아무것도 설치하지 않음). 버전과 zip의 SHA-256은 `src\libs.cpp`의 `WimlibTested` / `WimlibZipSha256`에 고정되어 있고(wimlib.net은 해시를 공개하지 않음), 해시가 다르면 풀지 않고 `lib.bad_hash`로 거절합니다(받은 DLL은 권한 상승된 helper에도 들어가기 때문). wimlib을 올릴 때는 둘을 함께 바꾸고 `phoenixpe\WimSmith.script`의 `txt_WimlibVersion`도 맞추세요. `lib\versions.ini`에 버전을 기록합니다. 예전 `pe_tools\` 폴더의 `libwim-15.dll`은 시작할 때 `lib\`로 옮깁니다. 인터넷이 없으면 직접 넣으세요. 이 저장소에는 들어 있지 않으며, 라이선스 문서는 `lib\`에 함께 둡니다([제3자 프로그램](#제3자-프로그램) 참고).
 - 백업, 복구, 디스크 탭에는 관리자 권한이 필요합니다(Windows가 매번 물음). 내보내기, 나누기 / 합치기, 정보, 검증, 탐색에는 필요 없습니다.
 
 ## 빌드
@@ -46,7 +46,7 @@
 build.bat
 ```
 
-`src\*.cpp`를 Visual Studio 2017 이상의 Visual C++(Community나 Build Tools, 워크로드 "C++를 사용한 데스크톱 개발". vswhere로 찾음)로 이 폴더의 `WimSmith.exe`(x64)로 컴파일합니다. 오브젝트 파일은 `obj\`에 생깁니다. 언어 파일 `lang\*.ini`는 exe에 들어가며, exe 옆의 고친 `lang\` 폴더를 먼저 씁니다.
+`src\*.cpp`를 Visual Studio 2017 이상의 Visual C++(Community나 Build Tools, 워크로드 "C++를 사용한 데스크톱 개발". vswhere로 찾음)로 이 폴더의 `WimSmith.exe`(x64)로 컴파일합니다. 오브젝트 파일은 `obj\`에 생깁니다. exe는 `obj\WimSmith.new.exe`로 링크한 뒤 성공했을 때만 `WimSmith.exe`를 바꾸므로, 빌드가 실패해도 마지막 exe가 남습니다. 언어 파일 `lang\*.ini`는 exe에 들어가며, exe 옆의 고친 `lang\` 폴더를 먼저 씁니다.
 
 wimlib은 실행 중에 불러오는 별도 DLL(`lib\libwim-15.dll`)로 둡니다.
 
@@ -98,7 +98,7 @@ GitHub 릴리스에는 zip이 두 번 들어갑니다: `WimSmith-<버전>-x64.zi
 - 실행 중에는 PowerShell을 쓰지 않습니다(많은 WinPE 이미지에 없음): 디스크, 볼륨, 포맷은 `src\storage.*`를 거칩니다.
 - 권한 상승된 작업은 세션의 네트워크 드라이브나 SUBST 드라이브를 볼 수 없습니다: helper에 넘기는 경로는 `SessionFreePath`를 거칩니다.
 - 작은 화면(비디오 드라이버 없는 WinPE, 640 x 480): 모든 탭 페이지는 스크롤 호스트 안에 있습니다(`ui::ScrollHost`, 최소 828 x 490, 탐색 / 정보는 `SetScrollMin`으로 더 작게). 900 x 600이 들어가지 않으면 메인 창은 최대화로 시작하고, 창과 대화상자는 화면 안에 둡니다(`FitToWorkArea`). 탭 줄과 바닥줄은 좁아집니다. 새 탭이나 대화상자도 그 크기에서 동작해야 합니다: 대화상자는 고정 좌표가 아니라 클라이언트 크기에서 배치하세요.
-- `WimSmith.exe`가 실행 중이면 `build.bat`가 그것을 바꿀 수 없습니다: 먼저 닫거나 다른 폴더로 빌드하세요.
+- `WimSmith.exe`가 실행 중이면 `build.bat`는 컴파일 전에 멈춥니다(쓰기로 열어 확인, 아무것도 지우지 않음): 먼저 닫거나 다른 폴더로 빌드하세요.
 - 시험: exe 사본을 별도의 `WimSmith.ini`와 함께 임시 폴더에서 쓰세요. 사용자의 ini를 고치지 말고, 사용자가 실행 중인 프로그램을 닫지 말고, 시험에서 권한 상승 작업을 시작하지 마세요(UAC 창이 사용자의 화면에 뜸). 권한 상승이 필요 없는 작업(폴더 백업, 검증 등)은 helper를 직접 실행할 수 있습니다(`WimSmith.exe --wim-helper <job.ini가 있는 폴더>`).
 - 지난 세션에서 배운 것은 `.trail/learnings/`에 있습니다.
 

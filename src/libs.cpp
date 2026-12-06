@@ -10,7 +10,7 @@
 #include <algorithm>
 #include <atomic>
 #include <memory>
-#include <regex>
+#include <bcrypt.h>
 #include <thread>
 
 namespace wimsmith
@@ -181,17 +181,6 @@ namespace wimsmith
             return body;
         }
 
-        // an absolute URL from a link of a page
-        static wstring Resolve(const wstring& base, const wstring& link)
-        {
-            if (StartsWithI(link, L"http://") || StartsWithI(link, L"https://")) return link;
-            size_t hostEnd = base.find(L'/', base.find(L"://") + 3);
-            wstring origin = hostEnd == wstring::npos ? base : base.substr(0, hostEnd);
-            if (!link.empty() && link[0] == L'/') return origin + link;
-            size_t slash = base.rfind(L'/');
-            return (slash == wstring::npos || slash < origin.size() ? origin + L"/" : base.substr(0, slash + 1)) + link;
-        }
-
         static wstring TempDir()
         {
             wchar_t tmp[MAX_PATH + 1];
@@ -212,34 +201,50 @@ namespace wimsmith
             ~TempFolder() { try { if (DirExists(path)) DeleteTree(path); } catch (const HelperError&) {} }
         };
 
-        // "1.14.4" > "1.9.2"
-        static bool NewerVersion(const std::string& a, const std::string& b)
-        {
-            std::vector<long long> x, y;
-            for (const wstring& s : Split(FromUtf8(a), L'.')) x.push_back(ParseLong(s, 0));
-            for (const wstring& s : Split(FromUtf8(b), L'.')) y.push_back(ParseLong(s, 0));
-            return std::lexicographical_compare(y.begin(), y.end(), x.begin(), x.end());
-        }
-
         // ---------- wimlib ----------
+
+        // the wimlib release WimSmith is tested with, and the SHA-256 of its zip on
+        // wimlib.net (wimlib publishes none): a download that differs is not used.
+        // A new version: change both, and txt_WimlibVersion of phoenixpe\WimSmith.script.
+        static const wchar_t* const WimlibTested = L"1.14.5";
+        static const char* const WimlibZipSha256 = "2f446d6fa3866582175f1a22a7be198eeee0aec7aba5b4e04ad25c99eae2d265";
+
+        // the SHA-256 of a file, lower-case hex ("" when it cannot be read)
+        static std::string Sha256File(const wstring& file)
+        {
+            std::string hex;
+            BCRYPT_ALG_HANDLE alg = nullptr;
+            BCRYPT_HASH_HANDLE hash = nullptr;
+            HANDLE f = CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+            if (f != INVALID_HANDLE_VALUE && BCryptOpenAlgorithmProvider(&alg, BCRYPT_SHA256_ALGORITHM, nullptr, 0) == 0
+                && BCryptCreateHash(alg, &hash, nullptr, 0, nullptr, 0, 0) == 0)
+            {
+                std::vector<unsigned char> buf(1 << 20);
+                DWORD got = 0;
+                bool ok = true;
+                while (ok && ReadFile(f, buf.data(), (DWORD)buf.size(), &got, nullptr) && got > 0)
+                    ok = BCryptHashData(hash, buf.data(), got, 0) == 0;
+                unsigned char digest[32];
+                if (ok && BCryptFinishHash(hash, digest, sizeof digest, 0) == 0)
+                    for (unsigned char c : digest) { char b[3]; sprintf_s(b, "%02x", c); hex += b; }
+            }
+            if (hash) BCryptDestroyHash(hash);
+            if (alg) BCryptCloseAlgorithmProvider(alg, 0);
+            if (f != INVALID_HANDLE_VALUE) CloseHandle(f);
+            return hex;
+        }
 
         // licenseOnly: only the COPYING files (the DLL stays as it is)
         static void DownloadWimlib(const wstring& root, Progress& p, bool licenseOnly)
         {
-            p.Text(L::T(L"lib.finding"));
-            std::string page = Get(L"https://wimlib.net/", p);
-            std::regex rx("href=\"([^\"]*wimlib-([0-9][0-9.]*[0-9])-windows-x86_64-bin\\.zip)\"");
-            std::string best, bestVer;
-            for (std::sregex_iterator it(page.begin(), page.end(), rx), end; it != end; ++it)
-                if (bestVer.empty() || NewerVersion((*it)[2].str(), bestVer)) { bestVer = (*it)[2].str(); best = (*it)[1].str(); }
-            if (best.empty()) throw HelperError{ L"No wimlib-<version>-windows-x86_64-bin.zip link on https://wimlib.net/" };
-            wstring url = Resolve(L"https://wimlib.net/", FromUtf8(best));
-            wstring ver = FromUtf8(bestVer);
+            wstring ver = WimlibTested;
+            wstring url = L"https://wimlib.net/downloads/wimlib-" + ver + L"-windows-x86_64-bin.zip";
 
             TempFolder tmp;
             wstring zip = Combine(tmp.path, L"wimlib.zip"), outDir = Combine(tmp.path, L"out");
             p.Text(L::F(L"lib.downloading", L"wimlib " + ver));
             Get(url, p, zip);
+            if (Sha256File(zip) != WimlibZipSha256) throw HelperError{ L::F(L"lib.bad_hash", url) };
             p.Text(L::F(L"lib.unpacking", L"wimlib " + ver));
             CreateDirs(outDir);
             // only the DLL and the license texts of the top folder (unzip.cpp: no other program)
