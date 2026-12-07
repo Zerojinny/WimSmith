@@ -46,7 +46,7 @@ Every document is in Korean as `<name>.md` (the main version, shown first on Git
 build.bat
 ```
 
-Compiles `src\*.cpp` into `WimSmith.exe` (x64) in this folder with the Visual C++ of Visual Studio 2017 or later (Community or Build Tools, workload "Desktop development with C++"; found with vswhere). The object files go to `obj\`. The exe is linked as `obj\WimSmith.new.exe` and replaces `WimSmith.exe` only when the build worked, so a failed build keeps the last exe. The language files `lang\*.ini` are embedded; an edited `lang\` folder next to the exe is used first.
+Compiles `src\*.cpp` into `WimSmith.exe` (x64) in this folder with the Visual C++ of Visual Studio 2017 or later (Community or Build Tools, workload "Desktop development with C++"; found with vswhere). The object files go to `obj\`. The exe is linked as `obj\WimSmith.new.exe` and replaces `WimSmith.exe` only when the build worked, so a failed build keeps the last exe. The language files `lang\*.ini` are embedded; a `lang\` folder next to the exe is laid over them key by key (`ReadLanguage`: a new key missing from the file of an older version gets the embedded text).
 
 wimlib stays a separate DLL loaded at run time (`lib\libwim-15.dll`).
 

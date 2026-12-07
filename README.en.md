@@ -28,7 +28,7 @@ No runtime such as .NET is needed.
 | File | Description |
 |---|---|
 | `WimSmith.exe` | the program |
-| `lang\` | the language files (also built into the exe; the ones here are used first, so the texts can be edited) |
+| `lang\` | the language files (also built into the exe; a text here comes before the one in the exe, so texts can be edited, and a text missing here is taken from the exe) |
 | `MANUAL.en.md`, `MANUAL.md` | user manual (English, Korean) |
 | `README.en.md`, `README.md` | this file |
 | `LICENSE` | the license of WimSmith |

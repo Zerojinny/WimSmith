@@ -46,7 +46,7 @@
 build.bat
 ```
 
-`src\*.cpp`를 Visual Studio 2017 이상의 Visual C++(Community나 Build Tools, 워크로드 "C++를 사용한 데스크톱 개발". vswhere로 찾음)로 이 폴더의 `WimSmith.exe`(x64)로 컴파일합니다. 오브젝트 파일은 `obj\`에 생깁니다. exe는 `obj\WimSmith.new.exe`로 링크한 뒤 성공했을 때만 `WimSmith.exe`를 바꾸므로, 빌드가 실패해도 마지막 exe가 남습니다. 언어 파일 `lang\*.ini`는 exe에 들어가며, exe 옆의 고친 `lang\` 폴더를 먼저 씁니다.
+`src\*.cpp`를 Visual Studio 2017 이상의 Visual C++(Community나 Build Tools, 워크로드 "C++를 사용한 데스크톱 개발". vswhere로 찾음)로 이 폴더의 `WimSmith.exe`(x64)로 컴파일합니다. 오브젝트 파일은 `obj\`에 생깁니다. exe는 `obj\WimSmith.new.exe`로 링크한 뒤 성공했을 때만 `WimSmith.exe`를 바꾸므로, 빌드가 실패해도 마지막 exe가 남습니다. 언어 파일 `lang\*.ini`는 exe에 들어가며, exe 옆의 `lang\` 폴더의 파일은 키마다 그 위에 덮어씁니다(`ReadLanguage`: 예전 버전의 파일에 없는 새 키는 내장 문구를 씀).
 
 wimlib은 실행 중에 불러오는 별도 DLL(`lib\libwim-15.dll`)로 둡니다.
 

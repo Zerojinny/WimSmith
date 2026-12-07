@@ -416,7 +416,7 @@ Verify and integrity table are not saved; they are off at every start.
 
 ### Language files
 
-A `lang\` folder next to `WimSmith.exe` with `ko.ini` / `en.ini` is read before the copies built into the exe: texts can be changed and languages added there.
+A `lang\` folder next to `WimSmith.exe` with `ko.ini` / `en.ini` comes before the copies built into the exe: texts can be changed and languages added there. A text missing from the file is taken from the exe. When you update WimSmith, replace the `lang\` folder too: the texts an old file has are shown as they were.
 
 ---
 

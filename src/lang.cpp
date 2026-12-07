@@ -65,19 +65,31 @@ namespace L
         return true;
     }
 
+    // the embedded file, with a lang\<code>.ini next to the exe laid over it key by
+    // key: a file of an older version (no newer keys) still gets the embedded texts
     static bool ReadLanguage(const wstring& code, Data& d)
     {
+        bool found = false;
+        std::string bytes;
+        if (Embedded(code, bytes))
+        {
+            if (bytes.size() >= 3 && (unsigned char)bytes[0] == 0xEF) bytes.erase(0, 3);
+            d = Parse(FromUtf8(bytes), L"embedded " + code + L".ini");
+            found = true;
+        }
         wstring f = Combine(langDir, code + L".ini");
         if (FileExists(f))
         {
-            try { d = Parse(ReadTextFile(f), f); return true; }
+            try
+            {
+                Data file = Parse(ReadTextFile(f), f);
+                for (auto& sec : file)
+                    for (auto& kv : sec.second) d[sec.first][kv.first] = kv.second;
+                found = true;
+            }
             catch (const HelperError& e) { Problems.push_back(e.msg); }
         }
-        std::string bytes;
-        if (!Embedded(code, bytes)) return false;
-        if (bytes.size() >= 3 && (unsigned char)bytes[0] == 0xEF) bytes.erase(0, 3);
-        d = Parse(FromUtf8(bytes), L"embedded " + code + L".ini");
-        return true;
+        return found;
     }
 
     static wstring Get(const Data& d, const wstring& section, const wstring& key)
