@@ -40,6 +40,8 @@ namespace wimsmith
         void Dropped(HWND on, POINT pt, const std::vector<wstring>& paths);
         // unsaved edits: false when the user keeps them (asked), true when there are none (now)
         bool DropEdits();
+        // edits of this file not saved yet: another tab must not write it meanwhile
+        bool HasEditsOf(const wstring& wim) const { return !pending.empty() && EqualsI(FullPath(wimFile), FullPath(wim)); }
 
         App& app;
         HWND page;
@@ -131,5 +133,6 @@ namespace wimsmith
         struct Watch { wstring file, path, wim; int image = 1; ULONGLONG stamp = 0, seen = 0; };
         std::vector<Watch> watches;
         void WatchSaves();                    // the 1 s timer while there are watches
+        size_t shownEdits = 0;                // the number on [Save] and the tab
     };
 }

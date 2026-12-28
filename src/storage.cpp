@@ -154,6 +154,8 @@ namespace wimsmith
             // ATA / NVMe disks carry the whole model in the product id
             if (EqualsI(vendor, L"ATA") || EqualsI(vendor, L"NVMe") || StartsWithI(product, vendor)) vendor.clear();
             d.Name = vendor.empty() ? product : product.empty() ? vendor : vendor + L" " + product;
+            // one line of job.ini: printable characters only
+            for (wchar_t c : AsciiAt(buf, s->SerialNumberOffset)) if (c >= 0x20 && c < 0x7f) d.Serial += c;
         }
 
         static bool ReadLayout(HANDLE h, std::vector<BYTE>& buf)

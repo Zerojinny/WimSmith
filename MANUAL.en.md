@@ -60,7 +60,7 @@ The footer at the bottom has:
 | Item | Description |
 |---|---|
 | State | phase, progress and elapsed time of the running job |
-| Last log line | click it to open the log window |
+| Last log line | the result of a job (done, cancelled) shows here too; click it to open the log window. Only a failure opens a window |
 | Show log | opens the log window (copy, clear) |
 | When done | *Do nothing / Shut down / Restart* when the job ends; shut down and restart can be cancelled during a countdown (10 seconds; up to 60 in [Settings]) |
 | Cancel | stops the running job at wimlib's next progress step |
@@ -316,15 +316,17 @@ The [Edit ▾] button, the **right-click menu** of the list or the folder tree, 
 
 | Command | Key | What it does |
 |---|---|---|
-| New folder… | | an empty folder in the current folder (in the tree: in that folder) |
+| New folder… | Ctrl+Shift+N | an empty folder in the current folder (in the tree: in that folder) |
 | Add files… | | files of the PC into the current folder; files of the same name are replaced after a question |
 | Add a folder… | | a whole folder of the PC; a folder of the same name is merged after a question |
 | Rename… | F2 | the one selected file or folder |
 | Delete | Del | the selected files and folders (folders with their content), after a question |
 | Refresh | F5 | reads the list again |
 
+Other keys: **Ctrl+S** save, **Ctrl+O** browse for a WIM file, **Alt+Up** / **Backspace** the folder above, **Ctrl+A** select all of the list, **Shift+F10** / the menu key the right-click menu.
+
 - Files and folders dragged from Explorer can be dropped too: on the file list they go into the current folder, on a folder of the tree into that folder. Names already there are asked about as with [Add files…] / [Add a folder…].
-- An edit shows in the list at once but is not written to the WIM file yet; the status line says "not saved: n change(s)". [Save] writes all the changes to the WIM file at once, [Discard] drops them. With unsaved changes, opening another WIM file or image, or closing the window, asks whether to drop them.
+- An edit shows in the list at once but is not written to the WIM file yet; the status line says "not saved: n change(s)", the tab name gets a `*` and [Save] the number of changes. [Save] writes all the changes to the WIM file at once, [Discard] drops them. With unsaved changes, opening another WIM file or image, or closing the window, asks whether to drop them. Meanwhile [Manage ▾] on the info tab does not change that file.
 - Files can be opened and extracted with unsaved changes too (as changed). If another program changes the WIM file after the first change, it cannot be saved: press [Discard].
 - A save cannot be undone: copy important files first.
 - The new content is appended to the file, so a cancelled or failed command leaves the WIM file usable as it was. Deleting does not make the file smaller: use [Manage ▾] → *Optimize the file...* on the info tab for that.

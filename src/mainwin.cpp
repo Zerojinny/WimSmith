@@ -186,6 +186,11 @@ namespace wimsmith
         for (size_t i = 0; i < pages.size(); i++) if (pages[i] == page) TabSelect(tabs, (int)i);
     }
 
+    void MainWindow::SetPageTitle(HWND page, const wstring& title)
+    {
+        for (size_t i = 0; i < pages.size(); i++) if (pages[i] == page) TabSetText(tabs, (int)i, title);
+    }
+
     bool MainWindow::PageShown(HWND page) const
     {
         int sel = TabIndex(tabs);
@@ -195,7 +200,18 @@ namespace wimsmith
     void MainWindow::ShowPage()
     {
         int sel = TabIndex(tabs);
+        lastFocus.resize(hosts.size(), nullptr);
+        // the focus in a page that is hidden (Ctrl+Tab) comes back to where it was in the new page;
+        // on the tab strip (a click) it stays there
+        HWND f = GetFocus();
+        bool inPage = false;
+        for (size_t i = 0; i < hosts.size(); i++)
+            if (f && IsChild(hosts[i], f)) { lastFocus[i] = f; inPage = true; }
         for (size_t i = 0; i < hosts.size(); i++) ShowWindow(hosts[i], (int)i == sel ? SW_SHOW : SW_HIDE);
+        if (sel < 0 || sel >= (int)hosts.size() || !(inPage || !f)) return;
+        HWND back = lastFocus[sel];
+        if (back && IsWindow(back) && IsChild(hosts[sel], back) && IsWindowEnabled(back) && IsWindowVisible(back)) SetFocus(back);
+        else SetFocus(tabs);
     }
 
     void MainWindow::Layout(int w, int h)
@@ -413,8 +429,8 @@ namespace wimsmith
                 ComboSelect(cboDism, 1);
                 SetText(txtDism, DismImportFolder);
                 dismState();
+                // the field shows the new folder; the count goes to the log
                 Log(L::F(L"st.dism_imported", (long long)count, dir));
-                Info(L::F(L"st.dism_imported", (long long)count, dir));
             }
             catch (const HelperError& e)
             {

@@ -29,11 +29,40 @@ namespace wimsmith
         return Dirs.back().get();
     }
 
-    static wstring ViewRoot()
+    static wstring ViewBase()
     {
         wchar_t tmp[MAX_PATH + 1];
         GetTempPathW(MAX_PATH + 1, tmp);
         return Combine(tmp, L"WimSmith_view");
+    }
+
+    // one folder per running WimSmith: another window must not delete the files it opened
+    static wstring ViewRoot() { return Combine(ViewBase(), Num((long long)GetCurrentProcessId())); }
+
+    // files opened before by WimSmith windows that are gone (best effort: an open file stays)
+    static void CleanViews()
+    {
+        WIN32_FIND_DATAW fd;
+        HANDLE h = FindFirstFileW(Combine(ViewBase(), L"*").c_str(), &fd);
+        if (h == INVALID_HANDLE_VALUE) return;
+        do
+        {
+            wstring n = fd.cFileName;
+            if (n == L"." || n == L"..") continue;
+            long long pid = 0;
+            bool alive = false;
+            if (TryParseLong(n, pid) && pid > 0)
+                if (HANDLE p = OpenProcess(SYNCHRONIZE, FALSE, (DWORD)pid))
+                {
+                    alive = WaitForSingleObject(p, 0) == WAIT_TIMEOUT;
+                    CloseHandle(p);
+                }
+            if (alive) continue;
+            wstring path = Combine(ViewBase(), n);
+            try { if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) DeleteTree(path); else DeleteFileOrThrow(path); }
+            catch (const HelperError&) {}
+        } while (FindNextFileW(h, &fd));
+        FindClose(h);
     }
 
     static wstring Fixed(double v, int decimals, bool trim)
@@ -119,6 +148,9 @@ namespace wimsmith
         list = List(page, { { L::T(L"br.col_name"), 300 }, { L::T(L"br.col_size"), -100 }, { L::T(L"br.col_modified"), 140 }, { L::T(L"br.col_attr"), 60 } },
             LVS_OWNERDATA);
         if (icons) ListView_SetImageList(list, icons, LVSIL_SMALL);
+        // no label in front of them: names for screen readers
+        AccName(tree, L::T(L"br.acc_tree"));
+        AccName(list, L::T(L"br.acc_list"));
         // files / folders dropped from Explorer go into the image (Dropped)
         for (HWND h : { list, tree })
         {
@@ -356,15 +388,39 @@ namespace wimsmith
         app.win.stopExtracting = [this] { Cancel(); };
         app.win.dropEdits = [this] { return DropEdits(); };
         UpdateButtons();
-        // files opened before (best effort: an open file stays)
-        try { if (DirExists(ViewRoot())) DeleteTree(ViewRoot()); }
-        catch (const HelperError&) {}
+        CleanViews();
+        // keys of the page: Ctrl+S save, Ctrl+O open a file, Ctrl+Shift+N new folder; in the
+        // tree / list Alt+Up the folder above, Shift+F10 the menu; in the list Ctrl+A all
+        OnPageKey(page, [this](WPARAM vk)
+        {
+            bool ctrl = GetKeyState(VK_CONTROL) < 0, shift = GetKeyState(VK_SHIFT) < 0, alt = GetKeyState(VK_MENU) < 0;
+            HWND f = GetFocus();
+            bool view = f == list || f == tree;
+            if (ctrl && !shift && !alt && vk == 'S') { SaveEdits(); return true; }
+            if (ctrl && !shift && !alt && vk == 'O') { if (!running && !appBusy) ChooseWim(); return true; }
+            if (ctrl && shift && !alt && vk == 'N')
+            {
+                if (!running && !appBusy && top && current && notWritable.empty()) NewFolder(current);
+                return true;
+            }
+            if (ctrl && !shift && !alt && vk == 'A' && f == list) { ListView_SetItemState(list, -1, LVIS_SELECTED, LVIS_SELECTED); return true; }
+            if (alt && !ctrl && !shift && vk == VK_UP && view)
+            {
+                if (current && current->Parent) ShowFolder(current->Parent, true);
+                return true;
+            }
+            if (shift && !ctrl && !alt && vk == VK_F10 && view) { SendMessageW(f, WM_KEYDOWN, VK_APPS, 0); return true; }
+            return false;
+        });
     }
 
     void BrowseTab::Layout(int w, int h)
     {
         int y = grid.Place(0, 0, w);
-        int bottom = h - S(38);
+        // the state needs room: on a narrow page it gets its own line below the buttons
+        int lineH = TextHeight(FontUI) + S(2);
+        bool stateBelow = w - S(780) < S(240);
+        int bottom = h - S(38) - (stateBelow ? lineH + S(4) : 0);
         if (splitX < 0 && w >= S(500)) splitX = std::max(S(200), w / 3);   // the real width is known when first shown
         int sx = std::max(S(120), std::min(splitX < 0 ? S(200) : splitX, w - S(120)));
         Move(tree, 0, y, sx, std::max(0, bottom - y));
@@ -381,7 +437,8 @@ namespace wimsmith
         x += S(8);
         Move(bar, x, by + S(15), S(100), S(4)); x += S(100) + S(8);
         Move(btnCancel, x, by + S(2), S(80), S(28)); x += S(80) + S(8);
-        Move(lblState, x + S(6), by + S(8), std::max(0, w - x - S(6)), TextHeight(FontUI) + S(2));
+        if (stateBelow) Move(lblState, S(2), by + S(36), std::max(0, w - S(4)), lineH);
+        else Move(lblState, x + S(6), by + S(8), std::max(0, w - x - S(6)), lineH);
     }
 
     // ---------- state ----------
@@ -403,6 +460,13 @@ namespace wimsmith
         Enable(btnOpen, !busy && top && any);
         Enable(btnEdit, !busy && top);
         Enable(btnSave, !busy && !pending.empty());
+        // unsaved edits: their number on [Save], a * on the tab
+        if (pendingWhat.size() != shownEdits)
+        {
+            shownEdits = pendingWhat.size();
+            SetText(btnSave, L::T(L"br.btn_save") + (shownEdits ? L" (" + Num((long long)shownEdits) + L")" : wstring()));
+            app.win.SetPageTitle(page, L::T(L"br.tab") + (shownEdits ? L" *" : L""));
+        }
         Enable(btnDiscard, !busy && !pending.empty());
         Enable(btnCancel, running);
         Enable(tree, !running || !listing);
@@ -848,7 +912,7 @@ namespace wimsmith
         std::function<void(int, const wstring&)> done)
     {
         // the target with all folders above it (wimlib makes only the last one;
-        // %TEMP%\WimSmith_view is deleted at start)
+        // %TEMP%\WimSmith_view\<pid> of closed windows is deleted at start)
         try { CreateDirs(target); }
         catch (const HelperError& e) { SetState(L::T(L"bk.state_failed")); Info(e.msg, MB_ICONERROR); return; }
         running = true;
@@ -1085,7 +1149,7 @@ namespace wimsmith
             add(MenuExtract, L"br.menu_extract", !running && !sel.empty());
             line();
         }
-        add(MenuNewFolder, L"br.menu_new_folder", edit && into);
+        add(MenuNewFolder, L"br.menu_new_folder", edit && into, L"Ctrl+Shift+N");
         add(MenuAddFiles, L"br.menu_add_files", edit && into);
         add(MenuAddFolder, L"br.menu_add_folder", edit && into);
         line();
@@ -1452,7 +1516,7 @@ namespace wimsmith
     void BrowseTab::DiscardEdits()
     {
         if (running || appBusy || pending.empty()) return;
-        if (!YesNo(L::F(L"br.confirm_discard", (long long)pendingWhat.size()), MB_ICONWARNING)) return;
+        if (!Confirm(L::F(L"br.confirm_discard", (long long)pendingWhat.size()), L::T(L"br.btn_drop"), L::T(L"bk.btn_cancel"), MB_ICONWARNING)) return;
         ClearEdits();
         reopenPath = current ? current->Path : wstring();
         doneText = L::T(L"br.discarded");
@@ -1462,7 +1526,7 @@ namespace wimsmith
     bool BrowseTab::DropEdits()
     {
         if (pending.empty()) return true;
-        if (!YesNo(L::F(L"br.drop_edits", (long long)pendingWhat.size(), wimFile), MB_ICONWARNING)) return false;
+        if (!Confirm(L::F(L"br.drop_edits", (long long)pendingWhat.size(), wimFile), L::T(L"br.btn_drop"), L::T(L"bk.btn_cancel"), MB_ICONWARNING)) return false;
         ClearEdits();
         return true;
     }
@@ -1508,6 +1572,9 @@ namespace wimsmith
     // It waits while a job runs or another image is shown.
     void BrowseTab::WatchSaves()
     {
+        // a deleted temporary file is no longer watched; no watches, no timer
+        watches.erase(std::remove_if(watches.begin(), watches.end(), [](const Watch& w) { return !FileExists(w.file); }), watches.end());
+        if (watches.empty()) { ui::KillTimer(page, 7); return; }
         for (Watch& w : watches)
         {
             ULONGLONG t = FileWriteTime(w.file);

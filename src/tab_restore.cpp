@@ -99,13 +99,7 @@ namespace wimsmith
         }, 4, (DWORD_PTR)this);
         OnClick(btnTgtFolder, [this] { ChooseTargetFolder(); });
         OnClick(btnTgtRefresh, [this] { FillTargets(); });
-        // the volume label and the boot files: only when a volume is formatted
-        OnChange(cboTarget, [this]
-        {
-            const Volume* t = Target();
-            Enable(txtLabel, !t || t->Letter != 0);
-            UpdateBoot();
-        });
+        OnChange(cboTarget, [this] { TargetChanged(); });
         // None excludes UEFI / BIOS (UEFI + BIOS together = both boot types)
         for (HWND box : { chkUefi, chkBios, chkNoBoot }) OnChange(box, [this, box] { BootBoxChanged(box); });
         OnClick(btnPartRefresh, [this] { LoadPartitions(); });
@@ -180,6 +174,7 @@ namespace wimsmith
         targets = list;
         for (const Volume& v : targets) ComboAdd(cboTarget, TargetText(v));
         SelectTarget(keep);
+        TargetChanged();
         if (volumes == 0) app.Log(L::T(L"bk.no_targets"));
         LoadPartitions();
     }
@@ -206,6 +201,18 @@ namespace wimsmith
         targets = list;
         for (const Volume& t : targets) ComboAdd(cboTarget, t.Text);
         ComboSelect(cboTarget, 0);
+        TargetChanged();
+    }
+
+    // the volume label and the boot files only when a volume is formatted; the
+    // button says what it does
+    void RestoreTab::TargetChanged()
+    {
+        const Volume* t = Target();
+        bool folder = t && t->Letter == 0;
+        Enable(txtLabel, !folder);
+        SetText(btnApply, L::T(folder ? L"bk.btn_confirm_folder" : L"bk.btn_apply"));
+        UpdateBoot();
     }
 
     // ---------- images ----------
@@ -476,11 +483,12 @@ namespace wimsmith
 
     void RestoreTab::SetBusy(bool busy)
     {
-        for (HWND c : { btnApply, cboTarget, cboImage, txtWim, btnPartRefresh, chkCheck, chkDrivers }) Enable(c, !busy);
+        for (HWND c : { btnApply, cboTarget, cboImage, txtWim, btnWim, btnRead, btnTgtFolder, btnTgtRefresh,
+            btnPartRefresh, chkCheck, chkDrivers }) Enable(c, !busy);
         Enable(cboCompact, !busy && Windows10OrLater());
         UpdateDrivers();
-        if (busy) for (HWND c : { chkUefi, chkBios, chkNoBoot, cboSysPart, cboBootLang, chkBcdDelete }) Enable(c, false);
-        else UpdateBoot();
+        if (busy) for (HWND c : { txtLabel, chkUefi, chkBios, chkNoBoot, cboSysPart, cboBootLang, chkBcdDelete }) Enable(c, false);
+        else TargetChanged();
     }
 
     void RestoreTab::UpdateDrivers()
@@ -589,6 +597,7 @@ namespace wimsmith
         job[L"wim"] = wim;
         job[L"index"] = Num(img.Index);
         job[L"target"] = letter;
+        job[L"volume"] = tgt.Guid;
         job[L"check"] = Checked(chkCheck) ? L"1" : L"0";
         job[L"compact"] = Num(Compact());
         job[L"label"] = CleanLabel(GetText(txtLabel));

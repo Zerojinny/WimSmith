@@ -47,7 +47,7 @@ namespace wimsmith
             int Number = -1;
             long long Size = 0;
             wstring Style;                // GPT | MBR | RAW
-            wstring Bus, Name;
+            wstring Bus, Name, Serial;    // Serial: "" when the device gives none
             bool Offline = false, ReadOnly = false;
             std::vector<Partition> Partitions;
         };

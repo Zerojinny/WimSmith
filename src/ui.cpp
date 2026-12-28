@@ -1382,6 +1382,14 @@ namespace ui
 
     int TabIndex(HWND h) { return TabsOf(h)->sel; }
 
+    void TabSetText(HWND h, int index, const wstring& text)
+    {
+        TabsState* s = TabsOf(h);
+        if (index < 0 || index >= (int)s->names.size() || s->names[index] == text) return;
+        s->names[index] = text;
+        InvalidateRect(h, nullptr, FALSE);
+    }
+
     void TabSelect(HWND h, int index)
     {
         TabsState* s = TabsOf(h);
@@ -1726,6 +1734,18 @@ namespace ui
         if (FAILED(DwmSetWindowAttribute(top, 20, &on, sizeof on))) DwmSetWindowAttribute(top, 19, &on, sizeof on);
     }
 
+    static std::vector<std::pair<HWND, std::function<bool(WPARAM)>>> pageKeys;
+
+    void OnPageKey(HWND page, std::function<bool(WPARAM vk)> f) { pageKeys.push_back({ page, f }); }
+
+    static bool PageKeys(const MSG& m)
+    {
+        if (m.message != WM_KEYDOWN && m.message != WM_SYSKEYDOWN) return false;
+        for (const auto& k : pageKeys)
+            if (IsWindowVisible(k.first) && (m.hwnd == k.first || IsChild(k.first, m.hwnd)) && k.second(m.wParam)) return true;
+        return false;
+    }
+
     int MessageLoop()
     {
         MSG msg = {};
@@ -1733,7 +1753,7 @@ namespace ui
         while (GetMessageW(&msg, nullptr, 0, 0) > 0)
         {
             HWND top = GetAncestor(msg.hwnd, GA_ROOT);
-            if (TabKeys(msg)) continue;
+            if (TabKeys(msg) || PageKeys(msg)) continue;
             if (!(top && IsDialogMessageW(top, &msg)))
             {
                 TranslateMessage(&msg);

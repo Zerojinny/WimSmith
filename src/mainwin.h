@@ -40,6 +40,7 @@ namespace wimsmith
         // a new tab; returns its page (a panel with 8 px padding around it)
         HWND AddPage(const wstring& title);
         void SelectPage(HWND page);
+        void SetPageTitle(HWND page, const wstring& title);   // the name on its tab
         bool PageShown(HWND page) const;
         void Log(const wstring& text);        // "HH:mm:ss  text" to the log and the footer
         void SetStatus(const wstring& text);  // the state at the left of the footer
@@ -52,6 +53,7 @@ namespace wimsmith
 
     private:
         std::vector<HWND> pages, hosts;       // the pages of the tabs, their scrolling hosts
+        std::vector<HWND> lastFocus;          // per page: the control that had the focus when it was hidden
         std::vector<wstring> langCodes;
         void Layout(int w, int h);
         void LayoutFooter(int w, int h);

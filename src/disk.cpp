@@ -184,6 +184,7 @@ namespace wimsmith
             d.Style = s.Style;
             d.Bus = s.Bus;
             d.Name = s.Name;
+            d.Serial = s.Serial;
             d.Offline = s.Offline;
             d.ReadOnly = s.ReadOnly;
             d.IsBoot = std::find(winDisks.begin(), winDisks.end(), s.Number) != winDisks.end();
@@ -308,8 +309,10 @@ namespace wimsmith
         const DiskInfo* d = nullptr;
         for (const DiskInfo& x : disks) if (x.Number == number) d = &x;
         if (!d) return Finish(2, L"Disk " + Num(number) + L" was not found.");
-        if (d->Size != size)
-            return Finish(87, L"Refused: disk " + Num(number) + L" is not the chosen disk any more (its size changed). Refresh the list.");
+        // another device under the same number (unplugged and another one plugged in)
+        if (d->Size != size || d->Name != Get(job, L"disk_name") || d->Serial != Get(job, L"disk_serial"))
+            return Finish(87, L"Refused: disk " + Num(number) + L" is not the chosen disk any more (" + d->Name + L", "
+                + Num(d->Size / MiB) + L" MB). Refresh the list.");
         wstring why = DiskProblem(*d, Get(job, L"root"));
         if (why.empty()) why = PlanProblem(plan, d->Size);
         if (!why.empty()) return Finish(87, L"Refused: " + why + L" (disk " + Num(number) + L")");

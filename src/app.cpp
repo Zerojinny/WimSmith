@@ -238,6 +238,8 @@ namespace wimsmith
             Volume v;
             v.Letter = letter;
             v.Path = wstring(1, letter) + L":\\";
+            wchar_t guid[64] = {};
+            if (GetVolumeNameForVolumeMountPointW(v.Path.c_str(), guid, 64)) v.Guid = guid;
             wchar_t label[MAX_PATH + 1] = { 0 }, fs[MAX_PATH + 1] = { 0 };
             wstring info;
             ULARGE_INTEGER avail, total, free;
@@ -485,7 +487,8 @@ namespace wimsmith
             wstring more = job.mode == L"split" ? L"\r\n\r\n" + L::T(L"sj.cancelled_split")
                 : job.mode != L"apply" ? wstring()
                 : L"\r\n\r\n" + L::F(job.ToFolder() ? L"bk.cancelled_apply_folder" : L"bk.cancelled_apply", job.target);
-            Info(L::T(L"bk.cancelled") + more, MB_ICONWARNING);
+            // the user pressed [Cancel]: the result goes to the log and the footer
+            Log(L::T(L"bk.cancelled") + more);
         }
         else
         {
@@ -526,7 +529,8 @@ namespace wimsmith
     void App::AfterDone(const wstring& msg)
     {
         int action = ComboIndex(win.cboAfter);
-        if (action != 1 && action != 2) { Info(msg); return; }
+        // a result: the log and the footer (the state on the left says done)
+        if (action != 1 && action != 2) { Log(msg); return; }
         wstring what = L::T(action == 1 ? L"bk.after_shutdown" : L"bk.after_restart");
         int seconds = AfterSeconds();   // [Settings], 10 s by default
         Log(L::F(L"bk.log_after", what, seconds));

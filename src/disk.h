@@ -14,6 +14,7 @@ namespace wimsmith
         int Number = -1;
         long long Size = 0;
         wstring Name, Style, Bus, Letters;   // Letters: "E,F" ("" = none)
+        wstring Serial;                      // "" when the device gives none
         bool IsBoot = false, IsSystem = false, Offline = false, ReadOnly = false;
     };
 

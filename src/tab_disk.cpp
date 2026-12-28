@@ -377,6 +377,8 @@ namespace wimsmith
         job[L"mode"] = L"disk";
         job[L"disk"] = Num(d.Number);
         job[L"disk_size"] = Num(d.Size);
+        job[L"disk_name"] = d.Name;
+        job[L"disk_serial"] = d.Serial;
         job[L"style"] = style;
         job[L"layout"] = p.Layout();
         job[L"sys_mb"] = Num(p.SysMb);

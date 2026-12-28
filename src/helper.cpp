@@ -1097,6 +1097,11 @@ namespace wimsmith
                 return Finish(87, L"Image " + Num(index) + L" is not in " + wimFile + L" (" + Num(count) + L" images).");
             long long need = ParseLong(Property(wim.p, index, L"TOTALBYTES"), 0);
 
+            // another volume under the letter (a drive unplugged and another one plugged in)
+            wstring chosen = Get(job, L"volume");
+            wchar_t guid[64] = {};
+            if (!chosen.empty() && (!GetVolumeNameForVolumeMountPointW((l + L":\\").c_str(), guid, 64) || !EqualsI(guid, chosen)))
+                return Finish(87, L"Refused: " + l + L": is not the chosen volume any more (" + chosen + L"). Refresh the targets.");
             Progress(-1, L"format", true);
             Status(L"Formatting " + l + L": (NTFS, label \"" + label + L"\")");
             wstring reason;

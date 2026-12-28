@@ -97,6 +97,9 @@ namespace ui
     void OnDestroy(HWND top, Fn f);
     void SetTimer(HWND w, UINT_PTR id, UINT ms, Fn f);
     void KillTimer(HWND w, UINT_PTR id);
+    // keys pressed in a shown page (WM_KEYDOWN / WM_SYSKEYDOWN of it or a control in it),
+    // before the control gets them: true = handled
+    void OnPageKey(HWND page, std::function<bool(WPARAM vk)> f);
     void Post(HWND w, Fn f);              // runs f on the thread of w (from any thread)
     void Relayout(HWND panel);
 
@@ -147,6 +150,7 @@ namespace ui
     void NumberStep(HWND h, int step);                // the step of the arrows
     int TabAdd(HWND tabs, const wstring& text);
     int TabIndex(HWND tabs);
+    void TabSetText(HWND tabs, int index, const wstring& text);
     void TabSelect(HWND tabs, int index);             // fires OnChange
     int TabHeight(HWND tabs);
     void ProgressValue(HWND p, int value);

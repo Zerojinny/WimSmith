@@ -31,6 +31,7 @@ namespace wimsmith
     {
         wchar_t Letter = 0;
         wstring Path, Text;
+        wstring Guid;                     // \\?\Volume{...}\ ("" = unknown): the volume behind the letter
         long long Size = -1;
     };
 

@@ -59,6 +59,7 @@ namespace wimsmith
         void BootBoxChanged(HWND box);
         wstring Firmware() const;
         void UpdateBoot();
+        void TargetChanged();
         int DefaultSysPart(const DiskPartition& tp, const wstring& fw) const;
         void AddSysPart(const DiskPartition& p, const DiskPartition& target);
         void ChooseWim();

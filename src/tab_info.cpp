@@ -268,6 +268,7 @@ namespace wimsmith
         DWORD a = GetFileAttributesW(infoWim.c_str());
         if (a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_READONLY)) return L::T(L"br.why_readonly");
         if (info.ReadOnlyFlag) return L::T(L"in.why_readonly_flag");
+        if (app.browse && app.browse->HasEditsOf(infoWim)) return L::T(L"in.why_browse_edits");
         return wstring();
     }
 
