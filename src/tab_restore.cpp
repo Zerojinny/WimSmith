@@ -89,6 +89,14 @@ namespace wimsmith
 
         OnClick(btnWim, [this] { ChooseWim(); });
         OnClick(btnRead, [this] { ReadImages(true); });
+        // Enter in the file field reads it
+        SetWindowSubclass(txtWim, [](HWND h, UINT m, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR self) -> LRESULT
+        {
+            if (m == WM_GETDLGCODE && wp == VK_RETURN) return DLGC_WANTALLKEYS;
+            if (m == WM_KEYDOWN && wp == VK_RETURN) { ((RestoreTab*)self)->ReadImages(true); return 0; }
+            if (m == WM_CHAR && wp == L'\r') return 0;
+            return DefSubclassProc(h, m, wp, lp);
+        }, 4, (DWORD_PTR)this);
         OnClick(btnTgtFolder, [this] { ChooseTargetFolder(); });
         OnClick(btnTgtRefresh, [this] { FillTargets(); });
         // the volume label and the boot files: only when a volume is formatted
@@ -214,6 +222,7 @@ namespace wimsmith
     void RestoreTab::ReadImages(bool show)
     {
         images.clear();
+        imagesWim.clear();
         ComboClear(cboImage);
         wstring wim = Trim(GetText(txtWim));
         FillTargets();
@@ -244,6 +253,7 @@ namespace wimsmith
         if (!images.empty()) ComboSelect(cboImage, 0);
         app.Log(L::F(L"bk.log_read", wim, (long long)images.size()));
         wstring full = FullPath(wim);
+        imagesWim = full;
         if (!full.empty()) SetRestoreWim(full);
         if (!full.empty()) CheckSource(full, show);
     }
@@ -517,6 +527,13 @@ namespace wimsmith
         const wl::WimImage* imgp = Image();
         const Volume* tgtp = Target();
         if (wim.empty() || !FileExists(wim)) { Info(L::F(L"msg.not_found", wim.empty() ? wstring(L"-") : wim), MB_ICONWARNING); return; }
+        // the path was typed over after the images were read: they belong to another file
+        if (!EqualsI(FullPath(wim), imagesWim))
+        {
+            ReadImages(true);
+            if (!images.empty()) app.Log(L::T(L"rs.reread"));
+            return;
+        }
         if (!imgp) { Info(L::T(L"bk.err_no_image"), MB_ICONWARNING); return; }
         if (!tgtp) { Info(L::T(L"bk.err_no_target"), MB_ICONWARNING); return; }
         wl::WimImage img = *imgp;

@@ -89,6 +89,14 @@ namespace wimsmith
         return code;
     }
 
+    // the finished <file>.tmp takes the place of <file> in one rename on the same
+    // drive: if it fails, the old file is still there and the new one stays as .tmp
+    static void ReplaceWithTmp(const wstring& tmp, const wstring& file)
+    {
+        if (!MoveFileExW(tmp.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+            throw HelperError{ L"Replace " + file + L" with " + tmp + L": " + ErrorMessage(GetLastError()) };
+    }
+
     // a wimlib error: its messages from wimlib_errors.txt, then EXIT
     static int Failed(int rc, const wstring& step)
     {
@@ -613,11 +621,7 @@ namespace wimsmith
             if (!tmp.empty()) DeleteFileW(tmp.c_str());
             return Failed(rc, step);
         }
-        if (!tmp.empty())
-        {
-            DeleteFileOrThrow(wimFile);
-            MoveFileOrThrow(tmp, wimFile);
-        }
+        if (!tmp.empty()) ReplaceWithTmp(tmp, wimFile);
         return 0;
     }
 
@@ -779,11 +783,7 @@ namespace wimsmith
             if (!tmp.empty()) DeleteFileW(tmp.c_str());
             return Failed(rc, step);
         }
-        if (!tmp.empty())
-        {
-            DeleteFileOrThrow(wimFile);
-            MoveFileOrThrow(tmp, wimFile);
-        }
+        if (!tmp.empty()) ReplaceWithTmp(tmp, wimFile);
         return Finish(0, L"OK images " + Num(first) + L"-" + Num(last));
     }
 
@@ -796,9 +796,12 @@ namespace wimsmith
         wstring why = SplitProblem(source, swm);
         if (!why.empty()) return Finish(87, L"Refused: " + why + L" (" + source + L" -> " + swm + L")");
         if (partMb < 1) return Finish(87, L"Part size " + Num(partMb) + L" MB");
-        CreateDirs(DirName(FullPath(swm)));
-        // old parts of the same name (the GUI asked) would mix with the new ones
-        for (const wstring& old : SwmParts(swm)) { Status(L"Deleting the old part " + old); DeleteFileOrThrow(old); }
+        wstring dir = DirName(FullPath(swm));
+        CreateDirs(dir);
+        // the parts are written to a folder of their own next to them: old parts of
+        // the same name (the GUI asked) are replaced only once the split worked
+        wstring stage = Combine(dir, L"WimSmith.split-" + Num((long long)GetCurrentProcessId()) + L".tmp");
+        wstring staged = Combine(stage, FileName(swm));
 
         int rc;
         {
@@ -806,19 +809,24 @@ namespace wimsmith
             Status(L"Opening " + source);
             rc = wimlib_open_wim_with_progress(source.c_str(), CheckOpen(job), &wim.p, OnProgress, nullptr);
             if (rc != 0) { wim.p = nullptr; return Failed(rc, L"Open " + source); }
+            if (DirExists(stage)) DeleteTree(stage);
+            CreateDirs(stage);
             Status(L"Splitting into parts of " + Num(partMb) + L" MB: " + swm);
             splitting = true;
             Progress(-1, L"split 0 0 0 0", true);
             // every part gets its own integrity table
-            rc = wimlib_split(wim.p, swm.c_str(), (uint64_t)partMb * MiB, Check(job) ? WriteCheckIntegrity : 0);
+            rc = wimlib_split(wim.p, staged.c_str(), (uint64_t)partMb * MiB, Check(job) ? WriteCheckIntegrity : 0);
             splitting = false;
         }
         if (rc != 0)
         {
-            // a half written set of parts is of no use
-            for (const wstring& part : SwmParts(swm)) DeleteFileW(part.c_str());
+            // a half written set of parts is of no use; the old parts are untouched
+            try { DeleteTree(stage); } catch (const HelperError&) {}
             return Failed(rc, L"Split " + source);
         }
+        for (const wstring& old : SwmParts(swm)) { Status(L"Deleting the old part " + old); DeleteFileOrThrow(old); }
+        for (const wstring& part : SwmParts(staged)) MoveFileOrThrow(part, Combine(dir, FileName(part)));
+        try { DeleteTree(stage); } catch (const HelperError&) {}
         std::vector<wstring> made = SwmParts(swm);
         for (const wstring& part : made) Status(L"  " + part + L"  (" + Num(FileSize(part) / MiB) + L" MB)");
         return Finish(0, L"OK " + Num((long long)made.size()) + L" parts");
@@ -849,8 +857,7 @@ namespace wimsmith
             DeleteFileW(tmp.c_str());
             return Failed(rc, L"Join " + parts[0]);
         }
-        DeleteFileOrThrow(wimFile);
-        MoveFileOrThrow(tmp, wimFile);
+        ReplaceWithTmp(tmp, wimFile);
         return Finish(0, L"OK " + wimFile);
     }
 

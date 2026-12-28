@@ -252,6 +252,7 @@ No administrator rights needed.
 ### Split (WIM → SWM parts)
 
 - Splits a WIM file into `.swm` parts of a given size in MB, named `<name>.swm`, `<name>2.swm`, `<name>3.swm`, …
+- Existing parts of the same name are replaced only after the new parts are all written to a temporary folder next to them. A failed split leaves the old parts as they were; meanwhile both sets need room on the drive.
 - For a FAT32 USB drive use **4000 MB or less**. A part holding a single file larger than the part size gets bigger than that.
 - With **Integrity** checked, the WIM file is checked against its integrity table and every part gets one (`--check`).
 - Files with solid resources (ESD, LZMS solid) cannot be split: export them as LZX or XPRESS on the export tab first, then split the new file.

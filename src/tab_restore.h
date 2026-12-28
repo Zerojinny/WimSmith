@@ -35,6 +35,7 @@ namespace wimsmith
     private:
         ui::Grid grid;
         std::vector<wl::WimImage> images;     // the items of cboImage
+        wstring imagesWim;                    // the file they were read from (full path)
         std::vector<Volume> targets;          // the items of cboTarget
         struct SysItem { bool has = false; DiskPartition part; };
         std::vector<SysItem> sysItems;        // the items of cboSysPart
